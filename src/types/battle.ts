@@ -16,6 +16,8 @@ export interface CustomResourceDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   icon: IconRef;
   iconDisplayMode?: IconDisplayMode;
   startingAmount: number;
@@ -64,6 +66,7 @@ export interface BattleRuleset {
   drawPerTurn: number;
   maxHandSize: number;
   maxBoardUnits: number;
+  partyStartingSize?: number;
   summoningSickness: boolean;
   allowDirectPlayerAttack: boolean;
   useElementalAdvantage: boolean;
@@ -113,6 +116,8 @@ export interface BattleCardInstance {
   evolvesFromId?: string;
   evolutionStage?: number;
   slotId?: string;
+  discardOrder?: number;
+  discardedTurn?: number;
 }
 
 export interface BattleUnit {
@@ -144,6 +149,7 @@ export interface BattleUnit {
   hasUsedAbilityThisTurn?: boolean;
   isActiveSlot: boolean;
   evolutionStage: number;
+  selfDestroyed?: boolean;
 }
 
 export interface PlayerBattleState {
@@ -165,6 +171,10 @@ export interface CombatLogEntry {
   turn: number;
   side: 'player' | 'opponent' | 'system';
   text: string;
+  sourceCardName?: string;
+  sourceCardKind?: CardKind | 'token';
+  sourceEquipmentName?: string;
+  hostCardName?: string;
   kind:
     | 'info'
     | 'damage'
@@ -183,11 +193,33 @@ export interface CombatLogEntry {
 
 export interface BattleActionAnimEvent {
   id: string;
-  kind: 'opponent_play' | 'discard';
+  kind: 'opponent_play' | 'player_play' | 'discard' | 'attack' | 'equip' | 'evolve' | 'revive';
   side: 'player' | 'opponent';
   unitId?: string;
+  targetUnitId?: string;
   cardName: string;
+  sourceCardName?: string;
+  targetName?: string;
+  damage?: number;
   createdAt: number;
+}
+
+export interface BattlePendingChoice {
+  id: string;
+  side: 'player' | 'opponent';
+  kind: 'revive_from_graveyard' | 'search_deck_discard' | 'search_deck_play';
+  sourceZone: 'graveyard' | 'deck';
+  sourceOwner: 'player' | 'opponent';
+  sourceCardName: string;
+  sourceEquipmentName?: string;
+  hostCardName?: string;
+  abilityName: string;
+  prompt: string;
+  minSelect: number;
+  maxSelect: number;
+  reviveDestination?: 'board' | 'hand';
+  forcePlaySide?: 'caster' | 'owner';
+  candidates: BattleCardInstance[];
 }
 
 export interface BattleVisualFxEvent {
@@ -214,4 +246,5 @@ export interface MatchState {
   log: CombatLogEntry[];
   recentFx?: BattleVisualFxEvent[];
   recentEvents?: BattleActionAnimEvent[];
+  pendingChoice?: BattlePendingChoice | null;
 }

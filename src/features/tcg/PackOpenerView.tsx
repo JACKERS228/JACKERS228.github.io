@@ -15,6 +15,7 @@ import type { CardKind, PackPullItem } from '../../types';
 interface RevealedSlot {
   pull: PackPullItem;
   flipped: boolean;
+  newKind?: 'new_card' | 'new_variant' | 'new_evolution';
 }
 
 type OpenStage = 'idle' | 'tearing' | 'sliding_cards' | 'ready_table';
@@ -41,7 +42,14 @@ export const PackOpenerView: React.FC = () => {
   const [shopMsg, setShopMsg] = useState<{ text: string; isError: boolean } | null>(null);
   const [openedBoxReveal, setOpenedBoxReveal] = useState<{
     boxName: string;
-    promo?: { cardKind: CardKind; entityId: string; variationId: string; promoStatBoosts?: Record<string, number>; promoLabel?: string };
+    promo?: {
+      cardKind: CardKind;
+      entityId: string;
+      variationId: string;
+      promoStatBoosts?: Record<string, number>;
+      promoLabel?: string;
+      newKind?: 'new_card' | 'new_variant' | 'new_evolution';
+    };
     packsAdded: Array<{ packId: string; quantity: number }>;
   } | null>(null);
 
@@ -70,6 +78,26 @@ export const PackOpenerView: React.FC = () => {
       setShopMsg({ text: 'You need at least 1 unopened Collector Box Set (buy below or enable Sandbox).', isError: true });
       return;
     }
+    // Snapshot previously owned cards & variants BEFORE opening box promo
+    const ownedPromoExact = new Set(
+      tcg.collection.filter((e) => e.quantity > 0).map((e) => `${e.cardKind}:${e.entityId}:${e.variationId}`)
+    );
+    const ownedPromoEntity = new Set(
+      tcg.collection.filter((e) => e.quantity > 0).map((e) => `${e.cardKind}:${e.entityId}`)
+    );
+    let promoNewKind: 'new_card' | 'new_variant' | 'new_evolution' | undefined;
+    if (selectedBox.featuredPromo) {
+      const fp = selectedBox.featuredPromo;
+      const eKey = `${fp.cardKind}:${fp.entityId}`;
+      const exKey = `${fp.cardKind}:${fp.entityId}:${fp.variationId}`;
+      if (!ownedPromoEntity.has(eKey)) {
+        const ch = fp.cardKind === 'character' ? studio.cards.find((c) => c.id === fp.entityId) : undefined;
+        promoNewKind = ch && (ch.evolvesFromId || ch.evolutionStage > 1) ? 'new_evolution' : 'new_card';
+      } else if (!ownedPromoExact.has(exKey)) {
+        promoNewKind = 'new_variant';
+      }
+    }
+
     const res = openOwnedBoxSet(selectedBox.id);
     if (!res.ok) {
       setShopMsg({ text: res.error ?? 'Could not open box.', isError: true });
@@ -90,6 +118,7 @@ export const PackOpenerView: React.FC = () => {
               variationId: selectedBox.featuredPromo.variationId,
               promoStatBoosts: selectedBox.featuredPromo.statBoosts,
               promoLabel: selectedBox.featuredPromo.badgeLabel,
+              newKind: promoNewKind,
             }
           : undefined,
         packsAdded: res.packsAdded,
@@ -120,6 +149,29 @@ export const PackOpenerView: React.FC = () => {
     }
     if (allPulls.length === 0) return;
 
+    // Snapshot owned cards/variants BEFORE recording pulls so new cards/variants/evolutions glow with an aura!
+    const ownedExact = new Set(
+      tcg.collection.filter((e) => e.quantity > 0).map((e) => `${e.cardKind}:${e.entityId}:${e.variationId}`)
+    );
+    const ownedEntity = new Set(
+      tcg.collection.filter((e) => e.quantity > 0).map((e) => `${e.cardKind}:${e.entityId}`)
+    );
+    const taggedSlots: RevealedSlot[] = allPulls.map((pull) => {
+      const entityKey = `${pull.cardKind}:${pull.entityId}`;
+      const exactKey = `${pull.cardKind}:${pull.entityId}:${pull.variationId}`;
+      let newKind: RevealedSlot['newKind'];
+      if (!ownedEntity.has(entityKey)) {
+        const ch = pull.cardKind === 'character' ? studio.cards.find((c) => c.id === pull.entityId) : undefined;
+        newKind = ch && (ch.evolvesFromId || ch.evolutionStage > 1) ? 'new_evolution' : 'new_card';
+        ownedEntity.add(entityKey);
+        ownedExact.add(exactKey);
+      } else if (!ownedExact.has(exactKey)) {
+        newKind = 'new_variant';
+        ownedExact.add(exactKey);
+      }
+      return { pull, flipped: false, newKind };
+    });
+
     setShopMsg(null);
     // Stage 1: Top crimp tears & slides off
     setStage('tearing');
@@ -127,14 +179,9 @@ export const PackOpenerView: React.FC = () => {
 
     setTimeout(() => {
       // Stage 2: Cards emerge out of the open top & glide to Ready-to-Open Table
-      recordPackPulls(pack.id, pack.name, allPulls);
+      recordPackPulls(pack.id, pack.name, allPulls, count);
       setEmergeBatchKey((k) => k + 1);
-      setCurrentPulls(
-        allPulls.map((pull) => ({
-          pull,
-          flipped: false,
-        }))
-      );
+      setCurrentPulls(taggedSlots);
       setStage('sliding_cards');
 
       setTimeout(() => {
@@ -500,16 +547,27 @@ export const PackOpenerView: React.FC = () => {
                         pr.promoStatBoosts
                       );
                       return (
-                        <div className="flex flex-col items-center gap-2 box-item-emerge">
-                          <CardRenderer
-                            world={activeWorld}
-                            kind={pr.cardKind}
-                            entity={ent}
-                            variationId={pr.variationId}
-                            promoStatBoosts={pr.promoStatBoosts}
-                            promoLabel={pr.promoLabel ?? 'BOX PROMO'}
-                            size="md"
-                          />
+                        <div className="flex flex-col items-center gap-2 box-item-emerge relative">
+                          {pr.newKind && (
+                            <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-sky-400 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-lg">
+                              {pr.newKind === 'new_evolution'
+                                ? 'NEW EVOLUTION!'
+                                : pr.newKind === 'new_variant'
+                                  ? 'NEW VARIANT!'
+                                  : 'NEW TO COLLECTION!'}
+                            </span>
+                          )}
+                          <div className={pr.newKind ? 'new-pull-aura' : ''}>
+                            <CardRenderer
+                              world={activeWorld}
+                              kind={pr.cardKind}
+                              entity={ent}
+                              variationId={pr.variationId}
+                              promoStatBoosts={pr.promoStatBoosts}
+                              promoLabel={pr.promoLabel ?? 'BOX PROMO'}
+                              size="md"
+                            />
+                          </div>
                           <div className="px-3 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-xs font-bold text-amber-200 inline-flex items-center gap-1">
                             <CurrencyIcon currency={primaryCurrency} size={11} />
                             Est. Value: {promoVal} {primaryCurrency?.shortLabel ?? 'Coins'}
@@ -951,17 +1009,28 @@ export const PackOpenerView: React.FC = () => {
                     );
 
                     return (
-                      <div key={idx} className="animate-card-flip flex flex-col items-center gap-1.5">
-                        <CardRenderer
-                          world={activeWorld}
-                          kind={slot.pull.cardKind}
-                          entity={entity}
-                          variationId={slot.pull.variationId}
-                          setIdOverride={slot.pull.setId}
-                          promoStatBoosts={slot.pull.promoStatBoosts}
-                          promoLabel={slot.pull.promoLabel}
-                          size="sm"
-                        />
+                      <div key={idx} className="animate-card-flip flex flex-col items-center gap-1.5 relative">
+                        {slot.newKind && (
+                          <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-cyan-300 text-slate-950 text-[9px] font-black uppercase tracking-wider shadow-md z-30">
+                            {slot.newKind === 'new_evolution'
+                              ? 'NEW EVOLUTION!'
+                              : slot.newKind === 'new_variant'
+                                ? 'NEW VARIANT!'
+                                : 'NEW CARD!'}
+                          </span>
+                        )}
+                        <div className={slot.newKind ? 'new-pull-aura' : ''}>
+                          <CardRenderer
+                            world={activeWorld}
+                            kind={slot.pull.cardKind}
+                            entity={entity}
+                            variationId={slot.pull.variationId}
+                            setIdOverride={slot.pull.setId}
+                            promoStatBoosts={slot.pull.promoStatBoosts}
+                            promoLabel={slot.pull.promoLabel}
+                            size="sm"
+                          />
+                        </div>
                         <div className="w-full px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-500/30 flex items-center justify-between text-[11px]">
                           <span className="text-slate-400">Est. Value</span>
                           <span className="font-extrabold text-amber-300 inline-flex items-center gap-1">

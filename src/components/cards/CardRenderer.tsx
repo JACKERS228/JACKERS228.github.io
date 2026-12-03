@@ -99,6 +99,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
   let accentColor = '#38bdf8';
   let rarityLabel = '';
   let rarityIcon: IconRef | undefined;
+  let rarityIconColor: string | undefined;
+  let rarityLabelColor: string | undefined;
   let rarityIconDisplayMode: IconDisplayMode | undefined;
   let rarityReplaceIcon = false;
   let foilClass = '';
@@ -110,6 +112,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
       accentColor = tier.color;
       rarityLabel = tier.badgeText || tier.name;
       rarityIcon = tier.icon;
+      rarityIconColor = tier.iconColor;
+      rarityLabelColor = tier.labelColor;
       rarityIconDisplayMode = tier.iconDisplayMode;
       rarityReplaceIcon = Boolean(tier.replaceTextWithIcon);
       foilClass = 'foil-prismatic';
@@ -121,6 +125,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
       accentColor = rar.color;
       rarityLabel = rar.name;
       rarityIcon = rar.icon;
+      rarityIconColor = rar.iconColor;
+      rarityLabelColor = rar.labelColor;
       rarityIconDisplayMode = rar.iconDisplayMode;
       rarityReplaceIcon = Boolean(rar.replaceTextWithIcon);
       if (rar.foilStyle !== 'none') foilClass = `foil-${rar.foilStyle}`;
@@ -237,12 +243,30 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
         amt,
         name: resDef?.name ?? resId,
         color: resDef?.color ?? '#38bdf8',
+        iconColor: resDef?.iconColor,
+        labelColor: resDef?.labelColor,
         icon: resDef?.icon,
         iconDisplayMode: resDef?.iconDisplayMode,
       };
     });
 
-  const abilities = entity.abilities;
+  // Collect Card abilities + Class abilities (displayed on all character cards in all cases)
+  const ownAbilities = entity.abilities.map((ab) => ({
+    ab,
+    sourceClassName: undefined as string | undefined,
+    sourceClassColor: undefined as string | undefined,
+  }));
+  const classAbilities =
+    kind === 'character' && cls?.abilities && cls.abilities.length > 0
+      ? cls.abilities
+          .filter((cab) => !entity.abilities.some((own) => own.id === cab.id))
+          .map((ab) => ({
+            ab,
+            sourceClassName: cls.name,
+            sourceClassColor: cls.labelColor ?? cls.color,
+          }))
+      : [];
+  const combinedAbilities = [...ownAbilities, ...classAbilities];
 
   const appearance = settings.cardAppearance ?? DEFAULT_CARD_APPEARANCE;
   const worldTypeCfg = appearance.cardTypeIcons?.[kind] ?? DEFAULT_CARD_APPEARANCE.cardTypeIcons[kind];
@@ -281,19 +305,36 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
 
   const isEvolved = t.evolutions && kind === 'character' && (entity as CharacterCard).evolutionStage > 1;
 
-  const renderAbilityItem = (ab: AbilityDef) => {
+  const renderAbilityItem = (
+    ab: AbilityDef,
+    sourceClassName?: string,
+    sourceClassColor?: string
+  ) => {
     const styleKind = ab.displayStyle ?? 'short_box';
     const textCol = ab.textColor || '#fde68a';
-    const boxTint = ab.accentColor;
+    const boxTint = ab.accentColor || (sourceClassColor ? sourceClassColor : undefined);
     const iconEl = ab.icon ? (
       <IconDisplay icon={ab.icon} size={11} color={textCol} />
     ) : (
       <Sparkles size={9} color={textCol} className="shrink-0 inline" />
     );
+    const classBadge = sourceClassName ? (
+      <span
+        className="px-1 py-0 rounded text-[8px] font-bold uppercase tracking-tight border mr-1"
+        style={{
+          color: sourceClassColor || '#38bdf8',
+          borderColor: `${sourceClassColor || '#38bdf8'}55`,
+          backgroundColor: `${sourceClassColor || '#38bdf8'}1f`,
+        }}
+      >
+        {sourceClassName}
+      </span>
+    ) : null;
 
     if (styleKind === 'minimal') {
       return (
         <div key={ab.id} className="leading-snug px-0.5 py-0.5 text-[10px]">
+          {classBadge}
           <span className="font-bold inline-flex items-center gap-1 mr-1" style={{ color: textCol }}>
             {iconEl} {ab.name}:
           </span>
@@ -315,6 +356,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
           title={ab.description}
         >
           {iconEl}
+          {sourceClassName && <span className="opacity-80">[{sourceClassName}]</span>}
           <span className="truncate max-w-[140px]">{ab.name}</span>
         </div>
       );
@@ -330,8 +372,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
             backgroundColor: boxTint ? `${boxTint}22` : undefined,
           }}
         >
-          <div className="font-bold text-[10px] flex items-center gap-1" style={{ color: textCol }}>
-            {iconEl} {ab.name}
+          <div className="font-bold text-[10px] flex items-center gap-1 flex-wrap" style={{ color: textCol }}>
+            {iconEl} {ab.name} {classBadge}
           </div>
           <div className="text-slate-200 text-[9px] leading-snug line-clamp-2">{ab.description}</div>
         </div>
@@ -349,6 +391,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
         }}
       >
         <div className="leading-snug">
+          {classBadge}
           <span className="font-semibold inline-flex items-center gap-1 mr-1" style={{ color: textCol }}>
             {iconEl} {ab.name}:
           </span>
@@ -430,25 +473,29 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
             </div>
           )}
           {kind === 'equipment' && (
-            <div className="text-[10px] text-amber-300/90 truncate">
+            <div className="text-[10px] truncate" style={{ color: eqSlot?.labelColor ?? eqSlot?.color ?? '#fcd34d' }}>
               <TaxonomyBadge
                 icon={eqSlot?.icon}
                 label={eqSlot?.name ?? 'Equipment'}
                 iconDisplayMode={eqSlot?.iconDisplayMode}
                 replaceTextWithIcon={eqSlot?.replaceTextWithIcon}
-                color="#fcd34d"
+                color={eqSlot?.color ?? '#fcd34d'}
+                iconColor={eqSlot?.iconColor ?? eqSlot?.color ?? '#fcd34d'}
+                labelColor={eqSlot?.labelColor ?? eqSlot?.color ?? '#fcd34d'}
                 iconSize={10}
               />
             </div>
           )}
           {kind === 'pet' && (
-            <div className="text-[10px] text-emerald-300/90 truncate">
+            <div className="text-[10px] truncate" style={{ color: petCategory?.labelColor ?? petCategory?.color ?? '#6ee7b7' }}>
               <TaxonomyBadge
                 icon={petCategory?.icon}
                 label={petCategory?.name ?? 'Companion'}
                 iconDisplayMode={petCategory?.iconDisplayMode}
                 replaceTextWithIcon={petCategory?.replaceTextWithIcon}
                 color={petCategory?.color ?? '#6ee7b7'}
+                iconColor={petCategory?.iconColor ?? petCategory?.color ?? '#6ee7b7'}
+                labelColor={petCategory?.labelColor ?? petCategory?.color ?? '#6ee7b7'}
                 iconSize={10}
               />
             </div>
@@ -473,9 +520,11 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 iconDisplayMode={st.iconDisplayMode}
                 replaceTextWithIcon={st.replaceTextWithIcon}
                 color={st.color}
+                iconColor={st.iconColor}
+                labelColor={st.labelColor}
                 iconSize={9}
               />
-              <span>{getStatDisplayVal(st)}</span>
+              <span style={{ color: st.labelColor ?? '#f1f5f9' }}>{getStatDisplayVal(st)}</span>
             </span>
           ))}
           {element && (() => {
@@ -489,7 +538,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                   className="w-5 h-5 rounded-full flex items-center justify-center border border-white/20"
                   style={{ backgroundColor: `${element.color}30` }}
                 >
-                  <IconDisplay icon={element.icon} size={11} color={element.color} />
+                  <IconDisplay icon={element.icon} size={11} color={element.iconColor ?? element.color} />
                 </span>
               );
             }
@@ -499,13 +548,15 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 data-icon-display-mode={elMode}
                 title={element.name}
                 className="px-1.5 py-0.5 rounded-full text-[9px] font-bold inline-flex items-center gap-1 border border-white/20"
-                style={{ backgroundColor: `${element.color}30`, color: element.color }}
+                style={{ backgroundColor: `${element.color}30`, color: element.labelColor ?? element.color }}
               >
                 <TaxonomyBadge
                   icon={element.icon}
                   label={element.name}
                   iconDisplayMode={elMode}
                   color={element.color}
+                  iconColor={element.iconColor}
+                  labelColor={element.labelColor}
                   iconSize={10}
                 />
               </span>
@@ -521,10 +572,12 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 style={{ backgroundColor: `${c.color}40` }}
               >
                 {c.icon && costMode !== 'label_only' && (
-                  <IconDisplay icon={c.icon} size={9} color={c.color} />
+                  <IconDisplay icon={c.icon} size={9} color={c.iconColor ?? c.color} />
                 )}
-                <span>{c.amt}</span>
-                {costMode === 'label_only' && <span className="text-[8px]">{c.name}</span>}
+                <span style={{ color: c.labelColor ?? '#ffffff' }}>{c.amt}</span>
+                {costMode === 'label_only' && (
+                  <span className="text-[8px]" style={{ color: c.labelColor ?? '#ffffff' }}>{c.name}</span>
+                )}
               </span>
             );
           })}
@@ -548,16 +601,19 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 }`}
                 style={{ borderColor: `${st.color}77` }}
               >
-                <div className="text-[8px] font-bold uppercase flex items-center justify-center" style={{ color: st.color }}>
+                <div className="text-[8px] font-bold uppercase flex items-center justify-center" style={{ color: st.labelColor ?? st.color }}>
                   <TaxonomyBadge
                     icon={st.icon}
                     label={st.shortLabel}
+                    iconDisplayMode={st.iconDisplayMode}
                     replaceTextWithIcon={st.replaceTextWithIcon}
                     color={st.color}
+                    iconColor={st.iconColor}
+                    labelColor={st.labelColor}
                     iconSize={9}
                   />
                 </div>
-                <div className="text-[10px] font-extrabold leading-tight text-slate-100">
+                <div className="text-[10px] font-extrabold leading-tight" style={{ color: st.labelColor ?? '#f1f5f9' }}>
                   {getStatDisplayVal(st)}
                 </div>
               </div>
@@ -602,9 +658,11 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                   iconDisplayMode={st.iconDisplayMode}
                   replaceTextWithIcon={st.replaceTextWithIcon}
                   color={st.color}
+                  iconColor={st.iconColor}
+                  labelColor={st.labelColor}
                   iconSize={9}
                 />
-                <span>{getStatDisplayVal(st)}</span>
+                <span style={{ color: st.labelColor ?? '#ffffff' }}>{getStatDisplayVal(st)}</span>
               </span>
             ))}
           </div>
@@ -623,6 +681,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 iconDisplayMode={rarityIconDisplayMode}
                 replaceTextWithIcon={rarityReplaceIcon}
                 color="#ffffff"
+                iconColor={rarityIconColor ?? '#ffffff'}
+                labelColor={rarityLabelColor ?? '#ffffff'}
                 iconSize={9}
               />
             </span>
@@ -638,6 +698,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 iconDisplayMode={variation.iconDisplayMode}
                 replaceTextWithIcon={variation.replaceTextWithIcon}
                 color="#ffffff"
+                iconColor={variation.iconColor ?? '#ffffff'}
+                labelColor={variation.labelColor ?? '#ffffff'}
                 iconSize={9}
               />
             </span>
@@ -673,6 +735,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 label={setDef.code}
                 iconDisplayMode={setDef.iconDisplayMode}
                 color="#ffffff"
+                iconColor={setDef.iconColor ?? '#ffffff'}
+                labelColor={setDef.labelColor ?? '#ffffff'}
                 iconSize={9}
               />
             </div>
@@ -687,7 +751,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
             {cls && (
               <span
                 className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-white/10"
-                style={{ backgroundColor: `${cls.color}22`, color: cls.color }}
+                style={{ backgroundColor: `${cls.color}22`, color: cls.labelColor ?? cls.color }}
               >
                 <TaxonomyBadge
                   icon={cls.icon}
@@ -695,6 +759,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                   iconDisplayMode={cls.iconDisplayMode}
                   replaceTextWithIcon={cls.replaceTextWithIcon}
                   color={cls.color}
+                  iconColor={cls.iconColor}
+                  labelColor={cls.labelColor}
                   iconSize={9}
                 />
               </span>
@@ -702,7 +768,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
             {race && (
               <span
                 className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-white/10"
-                style={{ backgroundColor: `${race.color}22`, color: race.color }}
+                style={{ backgroundColor: `${race.color}22`, color: race.labelColor ?? race.color }}
               >
                 <TaxonomyBadge
                   icon={race.icon}
@@ -710,6 +776,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                   iconDisplayMode={race.iconDisplayMode}
                   replaceTextWithIcon={race.replaceTextWithIcon}
                   color={race.color}
+                  iconColor={race.iconColor}
+                  labelColor={race.labelColor}
                   iconSize={9}
                 />
               </span>
@@ -725,6 +793,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                   iconDisplayMode={tr.iconDisplayMode}
                   replaceTextWithIcon={tr.replaceTextWithIcon}
                   color={tr.color}
+                  iconColor={tr.iconColor}
+                  labelColor={tr.labelColor}
                   iconSize={9}
                 />
               </span>
@@ -732,14 +802,11 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
           </div>
         )}
 
-        {/* Abilities Preview */}
-        {t.abilities && abilities.length > 0 && (
+        {/* Abilities Preview (Own + Class Abilities in all cases) */}
+        {(t.abilities || classAbilities.length > 0) && combinedAbilities.length > 0 && (
           <div className="space-y-1">
-            {abilities.slice(0, size === 'lg' ? 3 : 2).map((ab) => renderAbilityItem(ab))}
-            {abilities.length > (size === 'lg' ? 3 : 2) && (
-              <div className="text-[9px] text-slate-300/90 px-1">
-                +{abilities.length - (size === 'lg' ? 3 : 2)} more ability
-              </div>
+            {combinedAbilities.map((item) =>
+              renderAbilityItem(item.ab, item.sourceClassName, item.sourceClassColor)
             )}
           </div>
         )}
@@ -747,7 +814,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
         {/* Auto-Adjusting Flavor Text */}
         {entity.lore && entity.lore.trim().length > 0 && (() => {
           const loreLen = entity.lore.trim().length;
-          const visibleAbCount = t.abilities ? abilities.length : 0;
+          const visibleAbCount = combinedAbilities.length;
           const hasChips = Boolean(cls || race || traits.length > 0);
           let sizeAndClamp = '';
           if (visibleAbCount === 0) {
@@ -810,17 +877,19 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
               }`}
               style={{ borderColor: `${st.color}77` }}
             >
-              <div className="text-[8px] font-bold uppercase flex items-center justify-center" style={{ color: st.color }}>
+              <div className="text-[8px] font-bold uppercase flex items-center justify-center" style={{ color: st.labelColor ?? st.color }}>
                 <TaxonomyBadge
                   icon={st.icon}
                   label={st.shortLabel}
                   iconDisplayMode={st.iconDisplayMode}
                   replaceTextWithIcon={st.replaceTextWithIcon}
                   color={st.color}
+                  iconColor={st.iconColor}
+                  labelColor={st.labelColor}
                   iconSize={9}
                 />
               </div>
-              <div className="text-[10px] font-extrabold leading-tight text-slate-100">
+              <div className="text-[10px] font-extrabold leading-tight" style={{ color: st.labelColor ?? '#f1f5f9' }}>
                 {getStatDisplayVal(st)}
               </div>
             </div>
@@ -860,16 +929,22 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 style={statBottomStyle === 'diamond' ? { borderColor: `${stat.color}66` } : undefined}
                 title={stat.name}
               >
-                <div className="text-[8px] font-bold uppercase flex items-center justify-center" style={{ color: stat.color }}>
+                <div className="text-[8px] font-bold uppercase flex items-center justify-center" style={{ color: stat.labelColor ?? stat.color }}>
                   <TaxonomyBadge
                     icon={stat.icon}
                     label={stat.shortLabel}
+                    iconDisplayMode={stat.iconDisplayMode}
                     replaceTextWithIcon={stat.replaceTextWithIcon}
                     color={stat.color}
+                    iconColor={stat.iconColor}
+                    labelColor={stat.labelColor}
                     iconSize={9}
                   />
                 </div>
-                <div className={`${isPill ? 'text-[10px]' : 'text-[11px]'} font-bold text-slate-100`}>
+                <div
+                  className={`${isPill ? 'text-[10px]' : 'text-[11px]'} font-bold`}
+                  style={{ color: stat.labelColor ?? '#f1f5f9' }}
+                >
                   {displayVal}
                 </div>
               </div>

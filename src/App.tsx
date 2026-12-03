@@ -13,6 +13,7 @@ import { PetStudioView } from './features/studio/PetStudioView';
 import { AuctionHouseView } from './features/tcg/AuctionHouseView';
 import { BattleArenaView } from './features/tcg/BattleArenaView';
 import { BoxSetDesignerView } from './features/tcg/BoxSetDesignerView';
+import { CareerView } from './features/tcg/CareerView';
 import { CollectionBinderView } from './features/tcg/CollectionBinderView';
 import { DeckBuilderView } from './features/tcg/DeckBuilderView';
 import { PackDesignerView } from './features/tcg/PackDesignerView';
@@ -61,6 +62,7 @@ export const App: React.FC = () => {
       if (activeSubTab === 'decks') return <DeckBuilderView />;
       if (activeSubTab === 'rulesets') return <RulesetEditorView />;
       if (activeSubTab === 'arena') return <BattleArenaView />;
+      if (activeSubTab === 'career') return <CareerView />;
       return <PackOpenerView />;
     }
 

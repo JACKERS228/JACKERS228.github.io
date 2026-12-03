@@ -4,7 +4,55 @@ import {
   DEFAULT_CARD_APPEARANCE,
   DEFAULT_CARD_BACK,
 } from './defaultWorld';
-import type { EcosystemState, PlayerProfile, WorldData } from '../types';
+import type { EcosystemState, PlayerCareerStats, PlayerProfile, WorldData } from '../types';
+
+export function createDefaultCareerStats(pullHistoryCount = 0): PlayerCareerStats {
+  return {
+    currencySpentById: {},
+    totalCurrencySpent: 0,
+    packsOpened: Math.max(0, pullHistoryCount),
+    boxesOpened: 0,
+    gamesPlayed: 0,
+    gamesWonTotal: 0,
+    gamesWonByMode: {
+      lane_tcg: 0,
+      active_bench: 0,
+      party_rpg: 0,
+    },
+    gamesWonByOpponent: {
+      ai: 0,
+      hotseat: 0,
+    },
+  };
+}
+
+export function normalizeCareerStats(
+  raw: PlayerCareerStats | undefined,
+  pullHistoryCount = 0
+): PlayerCareerStats {
+  const base = createDefaultCareerStats(pullHistoryCount);
+  if (!raw) return base;
+  return {
+    currencySpentById: { ...(raw.currencySpentById ?? {}) },
+    totalCurrencySpent:
+      typeof raw.totalCurrencySpent === 'number'
+        ? raw.totalCurrencySpent
+        : Object.values(raw.currencySpentById ?? {}).reduce((s, n) => s + (n || 0), 0),
+    packsOpened: Math.max(raw.packsOpened ?? 0, pullHistoryCount),
+    boxesOpened: raw.boxesOpened ?? 0,
+    gamesPlayed: raw.gamesPlayed ?? 0,
+    gamesWonTotal: raw.gamesWonTotal ?? 0,
+    gamesWonByMode: {
+      lane_tcg: raw.gamesWonByMode?.lane_tcg ?? 0,
+      active_bench: raw.gamesWonByMode?.active_bench ?? 0,
+      party_rpg: raw.gamesWonByMode?.party_rpg ?? 0,
+    },
+    gamesWonByOpponent: {
+      ai: raw.gamesWonByOpponent?.ai ?? 0,
+      hotseat: raw.gamesWonByOpponent?.hotseat ?? 0,
+    },
+  };
+}
 
 function normalizeEcosystem(rawEco: EcosystemState | undefined): EcosystemState {
   return {
@@ -64,7 +112,13 @@ export function normalizeWorldData(raw: WorldData): WorldData {
     traits: sanitizedTraits,
     statuses: Array.isArray(raw.settings?.statuses) ? raw.settings.statuses : defaults.statuses,
     petCategories: Array.isArray(raw.settings?.petCategories) ? raw.settings.petCategories : defaults.petCategories,
-    equipmentSlots: Array.isArray(raw.settings?.equipmentSlots) ? raw.settings.equipmentSlots : defaults.equipmentSlots,
+    equipmentSlots: (Array.isArray(raw.settings?.equipmentSlots)
+      ? raw.settings.equipmentSlots
+      : defaults.equipmentSlots
+    ).map((slot) => ({
+      ...slot,
+      color: slot.color ?? '#fcd34d',
+    })),
     bossTiers: Array.isArray(raw.settings?.bossTiers) ? raw.settings.bossTiers : defaults.bossTiers,
     featureToggles: {
       ...defaults.featureToggles,
@@ -140,6 +194,7 @@ export function normalizeWorldData(raw: WorldData): WorldData {
 
   const defaultRulesets = (raw.tcg?.rulesets ?? []).map((rule) => ({
     ...rule,
+    partyStartingSize: rule.partyStartingSize ?? 3,
     victoryRewards: rule.victoryRewards ?? {
       currencies: [{ currencyId: defaultCurrencyId, amount: 100 }],
       boosterPacks: [],
@@ -183,6 +238,7 @@ export function normalizeWorldData(raw: WorldData): WorldData {
       binders: prof.binders && prof.binders.length > 0 ? prof.binders : [defaultBinder],
       decks: prof.decks ?? [],
       pullHistory: prof.pullHistory ?? [],
+      careerStats: normalizeCareerStats(prof.careerStats, (prof.pullHistory ?? []).length),
       unlockedChampionSlots: Math.max(1, Math.min(3, prof.unlockedChampionSlots ?? 1)),
       championCharacterIds: (prof.championCharacterIds ?? []).filter((id) => livingIds.has(id)),
       ecosystem: eco,
@@ -203,6 +259,7 @@ export function normalizeWorldData(raw: WorldData): WorldData {
         binders: fallbackBinders,
         decks: fallbackDecks,
         pullHistory: raw.tcg?.pullHistory ?? [],
+        careerStats: normalizeCareerStats(undefined, (raw.tcg?.pullHistory ?? []).length),
         unlockedChampionSlots: 1,
         championCharacterIds: [],
         ecosystem: fallbackEcosystem,

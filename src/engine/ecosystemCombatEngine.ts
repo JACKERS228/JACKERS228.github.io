@@ -273,6 +273,14 @@ export function collectEcosystemUnitAbilities(
   const card = world.studio.cards.find((c) => c.id === ecoChar.cardId);
   if (card) {
     out.push(...card.abilities);
+    if (world.settings.featureToggles.classes && card.classId) {
+      const cls = world.settings.classes.find((c) => c.id === card.classId);
+      if (cls?.abilities) {
+        for (const cab of cls.abilities) {
+          if (!out.some((a) => a.id === cab.id)) out.push(cab);
+        }
+      }
+    }
     if (world.settings.featureToggles.personalityTraits) {
       for (const trId of card.traitIds) {
         const tr = world.settings.traits.find((x) => x.id === trId);

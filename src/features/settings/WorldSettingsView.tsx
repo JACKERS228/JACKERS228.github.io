@@ -4,7 +4,7 @@ import { AbilityBuilder } from '../../components/cards/AbilityBuilder';
 import { CardBackRenderer } from '../../components/cards/CardBackRenderer';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
-import { resolveIconDisplayMode } from '../../components/common/TaxonomyBadge';
+import { resolveIconDisplayMode, TaxonomyBadge } from '../../components/common/TaxonomyBadge';
 import { makeDropHandlers, ReorderHandle, reorderList } from '../../components/common/ReorderHandle';
 import { IconDisplay } from '../../components/media/MediaDisplay';
 import { IconRefPicker, ImageRefPicker } from '../../components/media/MediaPicker';
@@ -69,6 +69,44 @@ const IconDisplayModeSelect: React.FC<{
     <option value="icon_only">Icon Only</option>
     <option value="label_only">Label Only</option>
   </select>
+);
+
+const IconLabelColorPickers: React.FC<{
+  baseColor: string;
+  iconColor?: string;
+  labelColor?: string;
+  onChange: (patch: { iconColor?: string; labelColor?: string }) => void;
+}> = ({ baseColor, iconColor, labelColor, onChange }) => (
+  <div className="inline-flex items-center gap-2 shrink-0 text-[10px] text-slate-400">
+    <label className="inline-flex items-center gap-1" title="Custom Icon Color">
+      <span>Icon</span>
+      <input
+        type="color"
+        value={iconColor || baseColor}
+        onChange={(e) => onChange({ iconColor: e.target.value })}
+        className="w-6 h-6 rounded bg-transparent cursor-pointer"
+      />
+    </label>
+    <label className="inline-flex items-center gap-1" title="Custom Label Color">
+      <span>Label</span>
+      <input
+        type="color"
+        value={labelColor || baseColor}
+        onChange={(e) => onChange({ labelColor: e.target.value })}
+        className="w-6 h-6 rounded bg-transparent cursor-pointer"
+      />
+    </label>
+    {(iconColor || labelColor) && (
+      <button
+        type="button"
+        onClick={() => onChange({ iconColor: undefined, labelColor: undefined })}
+        title="Reset icon & label colors to base color"
+        className="text-[10px] text-slate-400 hover:text-slate-200 px-1 py-0.5 rounded bg-slate-800/80 border border-slate-700"
+      >
+        Reset
+      </button>
+    )}
+  </div>
 );
 
 const APPEARANCE_PRESETS: Array<{ name: string; swatch: string[]; config: Partial<AppPresentationConfig> }> = [
@@ -230,6 +268,7 @@ export const WorldSettingsView: React.FC = () => {
   const [worldNameDraft, setWorldNameDraft] = useState(activeWorld?.name ?? '');
   const [worldDescDraft, setWorldDescDraft] = useState(activeWorld?.description ?? '');
   const [expandedTraitId, setExpandedTraitId] = useState<string | null>(null);
+  const [expandedClassId, setExpandedClassId] = useState<string | null>(null);
 
   if (!activeWorld) return null;
   const { settings } = activeWorld;
@@ -873,13 +912,13 @@ export const WorldSettingsView: React.FC = () => {
                       className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
                     />
                   </label>
-                  <div className="md:col-span-3 flex items-center gap-2">
-                    <div className="flex-1 min-w-0">
+                  <div className="md:col-span-3 flex items-center gap-2 flex-wrap">
+                    <div className="flex-1 min-w-[90px]">
                       <IconRefPicker
                         worldId={worldId}
                         label=""
                         value={rar.icon}
-                        color={rar.color}
+                        color={rar.iconColor ?? rar.color}
                         onChange={(icon) =>
                           updateSettings((s) => ({
                             ...s,
@@ -902,6 +941,17 @@ export const WorldSettingsView: React.FC = () => {
                         }))
                       }
                       title="Display rarity as Icon + Label, Icon Only, or Label Only"
+                    />
+                    <IconLabelColorPickers
+                      baseColor={rar.color}
+                      iconColor={rar.iconColor}
+                      labelColor={rar.labelColor}
+                      onChange={(patch) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          rarities: s.rarities.map((r, i) => (i === idx ? { ...r, ...patch } : r)),
+                        }))
+                      }
                     />
                   </div>
                   <button
@@ -1061,11 +1111,22 @@ export const WorldSettingsView: React.FC = () => {
                     worldId={worldId}
                     label="Variant Icon"
                     value={v.icon}
-                    color={v.color}
+                    color={v.iconColor ?? v.color}
                     onChange={(icon) =>
                       updateSettings((s) => ({
                         ...s,
                         variations: s.variations.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                      }))
+                    }
+                  />
+                  <IconLabelColorPickers
+                    baseColor={v.color}
+                    iconColor={v.iconColor}
+                    labelColor={v.labelColor}
+                    onChange={(patch) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        variations: s.variations.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                       }))
                     }
                   />
@@ -1314,11 +1375,23 @@ export const WorldSettingsView: React.FC = () => {
                       worldId={worldId}
                       label=""
                       value={st.icon}
-                      color={st.color}
+                      color={st.iconColor ?? st.color}
                       onChange={(icon) =>
                         updateSettings((s) => ({
                           ...s,
                           stats: s.stats.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                        }))
+                      }
+                    />
+
+                    <IconLabelColorPickers
+                      baseColor={st.color}
+                      iconColor={st.iconColor}
+                      labelColor={st.labelColor}
+                      onChange={(patch) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          stats: s.stats.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                         }))
                       }
                     />
@@ -1421,11 +1494,22 @@ export const WorldSettingsView: React.FC = () => {
                     worldId={worldId}
                     label=""
                     value={el.icon}
-                    color={el.color}
+                    color={el.iconColor ?? el.color}
                     onChange={(icon) =>
                       updateSettings((s) => ({
                         ...s,
                         elements: s.elements.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                      }))
+                    }
+                  />
+                  <IconLabelColorPickers
+                    baseColor={el.color}
+                    iconColor={el.iconColor}
+                    labelColor={el.labelColor}
+                    onChange={(patch) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        elements: s.elements.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                       }))
                     }
                   />
@@ -1531,87 +1615,129 @@ export const WorldSettingsView: React.FC = () => {
               <Plus size={13} /> Add Class
             </button>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {settings.classes.map((c, idx) => {
               const moveCls = (from: number, to: number) =>
                 updateSettings((s) => ({ ...s, classes: reorderList(s.classes, from, to) }));
+              const isExpanded = expandedClassId === c.id;
+              const abCount = c.abilities?.length ?? 0;
               return (
                 <div
                   key={c.id}
                   {...makeDropHandlers('classes', idx, moveCls)}
-                  className="flex flex-wrap items-center gap-2 bg-slate-900/70 p-2 rounded-lg border border-slate-800"
+                  className="bg-slate-900/70 p-2.5 rounded-lg border border-slate-800 space-y-2"
                 >
-                  <ReorderHandle groupKey="classes" index={idx} total={settings.classes.length} onMove={moveCls} />
-                <input
-                  type="color"
-                  value={c.color}
-                  onChange={(e) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      classes: s.classes.map((x, i) => (i === idx ? { ...x, color: e.target.value } : x)),
-                    }))
-                  }
-                  className="w-7 h-7 rounded bg-transparent"
-                />
-                <input
-                  type="text"
-                  value={c.name}
-                  onChange={(e) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      classes: s.classes.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)),
-                    }))
-                  }
-                  className="w-40 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="Description"
-                  value={c.description}
-                  onChange={(e) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      classes: s.classes.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)),
-                    }))
-                  }
-                  className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
-                />
-                <IconRefPicker
-                  worldId={worldId}
-                  label=""
-                  value={c.icon}
-                  color={c.color}
-                  onChange={(icon) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      classes: s.classes.map((x, i) => (i === idx ? { ...x, icon } : x)),
-                    }))
-                  }
-                />
-                <IconDisplayModeSelect
-                  value={c.iconDisplayMode}
-                  replaceTextWithIcon={c.replaceTextWithIcon}
-                  onChange={(iconDisplayMode) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      classes: s.classes.map((x, i) =>
-                        i === idx
-                          ? { ...x, iconDisplayMode, replaceTextWithIcon: iconDisplayMode === 'icon_only' }
-                          : x
-                      ),
-                    }))
-                  }
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateSettings((s) => ({ ...s, classes: s.classes.filter((_, i) => i !== idx) }))
-                  }
-                  className="p-1 text-rose-400"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReorderHandle groupKey="classes" index={idx} total={settings.classes.length} onMove={moveCls} />
+                    <input
+                      type="color"
+                      value={c.color}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          classes: s.classes.map((x, i) => (i === idx ? { ...x, color: e.target.value } : x)),
+                        }))
+                      }
+                      className="w-7 h-7 rounded bg-transparent cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={c.name}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          classes: s.classes.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)),
+                        }))
+                      }
+                      className="w-40 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Description"
+                      value={c.description}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          classes: s.classes.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)),
+                        }))
+                      }
+                      className="flex-1 min-w-[140px] px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                    />
+                    <IconRefPicker
+                      worldId={worldId}
+                      label=""
+                      value={c.icon}
+                      color={c.iconColor ?? c.color}
+                      onChange={(icon) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          classes: s.classes.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                        }))
+                      }
+                    />
+                    <IconLabelColorPickers
+                      baseColor={c.color}
+                      iconColor={c.iconColor}
+                      labelColor={c.labelColor}
+                      onChange={(patch) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          classes: s.classes.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                        }))
+                      }
+                    />
+                    <IconDisplayModeSelect
+                      value={c.iconDisplayMode}
+                      replaceTextWithIcon={c.replaceTextWithIcon}
+                      onChange={(iconDisplayMode) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          classes: s.classes.map((x, i) =>
+                            i === idx
+                              ? { ...x, iconDisplayMode, replaceTextWithIcon: iconDisplayMode === 'icon_only' }
+                              : x
+                          ),
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setExpandedClassId(isExpanded ? null : c.id)}
+                      className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-[11px] font-semibold text-sky-200 inline-flex items-center gap-1"
+                    >
+                      {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      <Sparkles size={11} /> Class Abilities ({abCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings((s) => ({ ...s, classes: s.classes.filter((_, i) => i !== idx) }))
+                      }
+                      className="p-1 text-rose-400"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-3 space-y-2">
+                      <div className="text-[11px] text-sky-300 font-semibold">
+                        Shared Class Abilities (automatically shown on &amp; usable by every {c.name} card)
+                      </div>
+                      <AbilityBuilder
+                        world={activeWorld}
+                        abilities={c.abilities ?? []}
+                        onChange={(abilities) =>
+                          updateSettings((s) => ({
+                            ...s,
+                            classes: s.classes.map((x, i) => (i === idx ? { ...x, abilities } : x)),
+                          }))
+                        }
+                        context="character"
+                      />
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -1683,11 +1809,22 @@ export const WorldSettingsView: React.FC = () => {
                   worldId={worldId}
                   label=""
                   value={r.icon}
-                  color={r.color}
+                  color={r.iconColor ?? r.color}
                   onChange={(icon) =>
                     updateSettings((s) => ({
                       ...s,
                       races: s.races.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                    }))
+                  }
+                />
+                <IconLabelColorPickers
+                  baseColor={r.color}
+                  iconColor={r.iconColor}
+                  labelColor={r.labelColor}
+                  onChange={(patch) =>
+                    updateSettings((s) => ({
+                      ...s,
+                      races: s.races.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                     }))
                   }
                 />
@@ -1810,11 +1947,22 @@ export const WorldSettingsView: React.FC = () => {
                       worldId={worldId}
                       label=""
                       value={tr.icon}
-                      color={tr.color}
+                      color={tr.iconColor ?? tr.color}
                       onChange={(icon) =>
                         updateSettings((s) => ({
                           ...s,
                           traits: s.traits.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                        }))
+                      }
+                    />
+                    <IconLabelColorPickers
+                      baseColor={tr.color}
+                      iconColor={tr.iconColor}
+                      labelColor={tr.labelColor}
+                      onChange={(patch) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          traits: s.traits.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                         }))
                       }
                     />
@@ -1994,119 +2142,149 @@ export const WorldSettingsView: React.FC = () => {
                 className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3"
               >
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
-                  <div className="md:col-span-3 flex items-center gap-2">
+                  <div className="md:col-span-5 flex items-center gap-2">
                     <ReorderHandle groupKey="statuses" index={sIdx} total={settings.statuses.length} onMove={moveStatus} />
-                  <input
-                    type="color"
-                    value={st.color}
-                    onChange={(e) =>
-                      updateSettings((s) => ({
-                        ...s,
-                        statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, color: e.target.value } : x)),
-                      }))
-                    }
-                    className="w-7 h-7 rounded bg-transparent cursor-pointer"
-                  />
-                  <input
-                    type="text"
-                    value={st.name}
-                    onChange={(e) =>
-                      updateSettings((s) => ({
-                        ...s,
-                        statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, name: e.target.value } : x)),
-                      }))
-                    }
-                    className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-semibold"
-                  />
-                </div>
-
-                <select
-                  value={st.polarity}
-                  onChange={(e) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, polarity: e.target.value as StatusPolarity } : x)),
-                    }))
-                  }
-                  className="md:col-span-2 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
-                >
-                  <option value="buff">Buff</option>
-                  <option value="debuff">Debuff</option>
-                  <option value="neutral">Neutral</option>
-                </select>
-
-                <label className="md:col-span-2 flex items-center gap-1 text-[11px] text-slate-300">
-                  Duration
-                  <input
-                    type="number"
-                    min={1}
-                    value={st.defaultDuration}
-                    onChange={(e) =>
-                      updateSettings((s) => ({
-                        ...s,
-                        statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, defaultDuration: Math.max(1, Number(e.target.value) || 1) } : x)),
-                      }))
-                    }
-                    className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
-                  />
-                </label>
-
-                <label className="md:col-span-2 flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={st.stackable}
-                    onChange={(e) =>
-                      updateSettings((s) => ({
-                        ...s,
-                        statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, stackable: e.target.checked } : x)),
-                      }))
-                    }
-                  />
-                  Stackable
-                </label>
-
-                <div className="md:col-span-2 flex items-center gap-2">
-                  <div className="flex-1 min-w-0">
-                    <IconRefPicker
-                      worldId={worldId}
-                      label=""
-                      value={st.icon}
-                      color={st.color}
-                      onChange={(icon) =>
+                    <input
+                      type="color"
+                      title="Base Pill / Tint Color"
+                      value={st.color}
+                      onChange={(e) =>
                         updateSettings((s) => ({
                           ...s,
-                          statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, icon } : x)),
+                          statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, color: e.target.value } : x)),
+                        }))
+                      }
+                      className="w-7 h-7 rounded bg-transparent cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={st.name}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, name: e.target.value } : x)),
+                        }))
+                      }
+                      className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-semibold"
+                    />
+                  </div>
+
+                  <select
+                    value={st.polarity}
+                    onChange={(e) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, polarity: e.target.value as StatusPolarity } : x)),
+                      }))
+                    }
+                    className="md:col-span-2 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                  >
+                    <option value="buff">Buff</option>
+                    <option value="debuff">Debuff</option>
+                    <option value="neutral">Neutral</option>
+                  </select>
+
+                  <label className="md:col-span-2 flex items-center gap-1 text-[11px] text-slate-300">
+                    Duration
+                    <input
+                      type="number"
+                      min={1}
+                      value={st.defaultDuration}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, defaultDuration: Math.max(1, Number(e.target.value) || 1) } : x)),
+                        }))
+                      }
+                      className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                    />
+                  </label>
+
+                  <label className="md:col-span-2 flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={st.stackable}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, stackable: e.target.checked } : x)),
                         }))
                       }
                     />
-                  </div>
-                  <IconDisplayModeSelect
-                    value={st.iconDisplayMode}
-                    replaceTextWithIcon={st.replaceTextWithIcon}
-                    onChange={(iconDisplayMode) =>
-                      updateSettings((s) => ({
-                        ...s,
-                        statuses: s.statuses.map((x, i) =>
-                          i === sIdx
-                            ? { ...x, iconDisplayMode, replaceTextWithIcon: iconDisplayMode === 'icon_only' }
-                            : x
-                        ),
-                      }))
+                    Stackable
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings((s) => ({ ...s, statuses: s.statuses.filter((_, i) => i !== sIdx) }))
                     }
-                    title="Display status in combat as Icon + Label, Icon Only, or Label Only"
-                  />
+                    className="md:col-span-1 justify-self-end p-1 text-rose-400 hover:text-rose-300"
+                  >
+                    <Trash2 size={14} />
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateSettings((s) => ({ ...s, statuses: s.statuses.filter((_, i) => i !== sIdx) }))
-                  }
-                  className="md:col-span-1 justify-self-end p-1 text-rose-400 hover:text-rose-300"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+                {/* Dedicated non-overlapping row for Status Icon, Colors, Display Mode & Live Preview */}
+                <div className="flex flex-wrap items-center gap-3 pt-1.5 border-t border-slate-800/80">
+                  <IconRefPicker
+                    worldId={worldId}
+                    label="Status Icon"
+                    value={st.icon}
+                    color={st.iconColor ?? st.color}
+                    onChange={(icon) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, icon } : x)),
+                      }))
+                    }
+                  />
+                  <IconLabelColorPickers
+                    baseColor={st.color}
+                    iconColor={st.iconColor}
+                    labelColor={st.labelColor}
+                    onChange={(patch) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        statuses: s.statuses.map((x, i) => (i === sIdx ? { ...x, ...patch } : x)),
+                      }))
+                    }
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-[10px] text-slate-400">
+                    <span>Display:</span>
+                    <IconDisplayModeSelect
+                      value={st.iconDisplayMode}
+                      replaceTextWithIcon={st.replaceTextWithIcon}
+                      onChange={(iconDisplayMode) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          statuses: s.statuses.map((x, i) =>
+                            i === sIdx
+                              ? { ...x, iconDisplayMode, replaceTextWithIcon: iconDisplayMode === 'icon_only' }
+                              : x
+                          ),
+                        }))
+                      }
+                      title="Display status in combat as Icon + Label, Icon Only, or Label Only"
+                    />
+                  </label>
+                  <span
+                    className="ml-auto px-2 py-0.5 rounded-full text-[10px] font-semibold border border-white/15"
+                    style={{ backgroundColor: `${st.color}25` }}
+                    title="Live Combat Status Pill Preview"
+                  >
+                    <TaxonomyBadge
+                      icon={st.icon}
+                      label={st.name}
+                      iconDisplayMode={st.iconDisplayMode}
+                      replaceTextWithIcon={st.replaceTextWithIcon}
+                      color={st.color}
+                      iconColor={st.iconColor}
+                      labelColor={st.labelColor}
+                      iconSize={11}
+                    />
+                  </span>
+                </div>
 
               <input
                 type="text"
@@ -2313,71 +2491,95 @@ export const WorldSettingsView: React.FC = () => {
                 <div
                   key={sl.id}
                   {...makeDropHandlers('eq_slots', idx, moveSlot)}
-                  className="flex items-center gap-2 bg-slate-900/70 p-2 rounded-lg border border-slate-800"
+                  className="flex flex-wrap items-center gap-2.5 bg-slate-900/70 p-2.5 rounded-lg border border-slate-800"
                 >
                   <ReorderHandle groupKey="eq_slots" index={idx} total={settings.equipmentSlots.length} onMove={moveSlot} />
-                <input
-                  type="text"
-                  value={sl.name}
-                  onChange={(e) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      equipmentSlots: s.equipmentSlots.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)),
-                    }))
-                  }
-                  className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
-                />
-                <label className="text-xs text-slate-400 flex items-center gap-1">
-                  Max Equipped
                   <input
-                    type="number"
-                    min={1}
-                    value={sl.maxEquipped}
+                    type="color"
+                    title="Slot Base Color"
+                    value={sl.color ?? '#fcd34d'}
                     onChange={(e) =>
                       updateSettings((s) => ({
                         ...s,
-                        equipmentSlots: s.equipmentSlots.map((x, i) => (i === idx ? { ...x, maxEquipped: Math.max(1, Number(e.target.value) || 1) } : x)),
+                        equipmentSlots: s.equipmentSlots.map((x, i) => (i === idx ? { ...x, color: e.target.value } : x)),
                       }))
                     }
-                    className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    className="w-7 h-7 rounded bg-transparent cursor-pointer"
                   />
-                </label>
-                <IconRefPicker
-                  worldId={worldId}
-                  label=""
-                  value={sl.icon}
-                  onChange={(icon) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      equipmentSlots: s.equipmentSlots.map((x, i) => (i === idx ? { ...x, icon } : x)),
-                    }))
-                  }
-                />
-                <IconDisplayModeSelect
-                  value={sl.iconDisplayMode}
-                  replaceTextWithIcon={sl.replaceTextWithIcon}
-                  onChange={(iconDisplayMode) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      equipmentSlots: s.equipmentSlots.map((x, i) =>
-                        i === idx
-                          ? { ...x, iconDisplayMode, replaceTextWithIcon: iconDisplayMode === 'icon_only' }
-                          : x
-                      ),
-                    }))
-                  }
-                />
-                <button
-                  type="button"
-                  disabled={settings.equipmentSlots.length <= 1}
-                  onClick={() =>
-                    updateSettings((s) => ({ ...s, equipmentSlots: s.equipmentSlots.filter((_, i) => i !== idx) }))
-                  }
-                  className="p-1 text-rose-400 disabled:opacity-30"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+                  <input
+                    type="text"
+                    value={sl.name}
+                    onChange={(e) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        equipmentSlots: s.equipmentSlots.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)),
+                      }))
+                    }
+                    className="flex-1 min-w-[140px] px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                  />
+                  <label className="text-xs text-slate-400 flex items-center gap-1">
+                    Max Equipped
+                    <input
+                      type="number"
+                      min={1}
+                      value={sl.maxEquipped}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          equipmentSlots: s.equipmentSlots.map((x, i) => (i === idx ? { ...x, maxEquipped: Math.max(1, Number(e.target.value) || 1) } : x)),
+                        }))
+                      }
+                      className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    />
+                  </label>
+                  <IconRefPicker
+                    worldId={worldId}
+                    label=""
+                    value={sl.icon}
+                    color={sl.iconColor ?? sl.color ?? '#fcd34d'}
+                    onChange={(icon) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        equipmentSlots: s.equipmentSlots.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                      }))
+                    }
+                  />
+                  <IconLabelColorPickers
+                    baseColor={sl.color ?? '#fcd34d'}
+                    iconColor={sl.iconColor}
+                    labelColor={sl.labelColor}
+                    onChange={(patch) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        equipmentSlots: s.equipmentSlots.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                      }))
+                    }
+                  />
+                  <IconDisplayModeSelect
+                    value={sl.iconDisplayMode}
+                    replaceTextWithIcon={sl.replaceTextWithIcon}
+                    onChange={(iconDisplayMode) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        equipmentSlots: s.equipmentSlots.map((x, i) =>
+                          i === idx
+                            ? { ...x, iconDisplayMode, replaceTextWithIcon: iconDisplayMode === 'icon_only' }
+                            : x
+                        ),
+                      }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    disabled={settings.equipmentSlots.length <= 1}
+                    onClick={() =>
+                      updateSettings((s) => ({ ...s, equipmentSlots: s.equipmentSlots.filter((_, i) => i !== idx) }))
+                    }
+                    className="p-1 text-rose-400 disabled:opacity-30"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -2437,11 +2639,22 @@ export const WorldSettingsView: React.FC = () => {
                   worldId={worldId}
                   label=""
                   value={pc.icon}
-                  color={pc.color}
+                  color={pc.iconColor ?? pc.color}
                   onChange={(icon) =>
                     updateSettings((s) => ({
                       ...s,
                       petCategories: s.petCategories.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                    }))
+                  }
+                />
+                <IconLabelColorPickers
+                  baseColor={pc.color}
+                  iconColor={pc.iconColor}
+                  labelColor={pc.labelColor}
+                  onChange={(patch) =>
+                    updateSettings((s) => ({
+                      ...s,
+                      petCategories: s.petCategories.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                     }))
                   }
                 />
@@ -2546,11 +2759,22 @@ export const WorldSettingsView: React.FC = () => {
                   worldId={worldId}
                   label=""
                   value={bt.icon}
-                  color={bt.color}
+                  color={bt.iconColor ?? bt.color}
                   onChange={(icon) =>
                     updateSettings((s) => ({
                       ...s,
                       bossTiers: s.bossTiers.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                    }))
+                  }
+                />
+                <IconLabelColorPickers
+                  baseColor={bt.color}
+                  iconColor={bt.iconColor}
+                  labelColor={bt.labelColor}
+                  onChange={(patch) =>
+                    updateSettings((s) => ({
+                      ...s,
+                      bossTiers: s.bossTiers.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                     }))
                   }
                 />
@@ -2664,11 +2888,22 @@ export const WorldSettingsView: React.FC = () => {
                   worldId={worldId}
                   label=""
                   value={rt.icon}
-                  color={rt.color}
+                  color={rt.iconColor ?? rt.color}
                   onChange={(icon) =>
                     updateSettings((s) => ({
                       ...s,
                       relationshipTypes: s.relationshipTypes.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                    }))
+                  }
+                />
+                <IconLabelColorPickers
+                  baseColor={rt.color}
+                  iconColor={rt.iconColor}
+                  labelColor={rt.labelColor}
+                  onChange={(patch) =>
+                    updateSettings((s) => ({
+                      ...s,
+                      relationshipTypes: s.relationshipTypes.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                     }))
                   }
                 />
@@ -2821,11 +3056,22 @@ export const WorldSettingsView: React.FC = () => {
                       worldId={worldId}
                       label="Set Icon"
                       value={st.icon}
-                      color={st.color}
+                      color={st.iconColor ?? st.color}
                       onChange={(icon) =>
                         updateSettings((s) => ({
                           ...s,
                           sets: s.sets.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                        }))
+                      }
+                    />
+                    <IconLabelColorPickers
+                      baseColor={st.color}
+                      iconColor={st.iconColor}
+                      labelColor={st.labelColor}
+                      onChange={(patch) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          sets: s.sets.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                         }))
                       }
                     />
@@ -3320,10 +3566,22 @@ export const WorldSettingsView: React.FC = () => {
                     worldId={worldId}
                     label="Currency Icon"
                     value={cur.icon}
+                    color={cur.iconColor ?? cur.color}
                     onChange={(icon) =>
                       updateSettings((s) => ({
                         ...s,
                         currencies: s.currencies.map((c) => (c.id === cur.id ? { ...c, icon } : c)),
+                      }))
+                    }
+                  />
+                  <IconLabelColorPickers
+                    baseColor={cur.color}
+                    iconColor={cur.iconColor}
+                    labelColor={cur.labelColor}
+                    onChange={(patch) =>
+                      updateSettings((s) => ({
+                        ...s,
+                        currencies: s.currencies.map((c) => (c.id === cur.id ? { ...c, ...patch } : c)),
                       }))
                     }
                   />

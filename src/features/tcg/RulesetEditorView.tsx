@@ -272,15 +272,34 @@ export const RulesetEditorView: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="color"
+                        title="Resource Base Color"
                         value={res.color}
                         onChange={(e) => updateRes({ color: e.target.value })}
-                        className="w-7 h-7 rounded bg-transparent"
+                        className="w-7 h-7 rounded bg-transparent cursor-pointer"
                       />
+                      <label className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                        Icon
+                        <input
+                          type="color"
+                          value={res.iconColor || res.color}
+                          onChange={(e) => updateRes({ iconColor: e.target.value })}
+                          className="w-6 h-6 rounded bg-transparent cursor-pointer"
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                        Label
+                        <input
+                          type="color"
+                          value={res.labelColor || res.color}
+                          onChange={(e) => updateRes({ labelColor: e.target.value })}
+                          className="w-6 h-6 rounded bg-transparent cursor-pointer"
+                        />
+                      </label>
                       <input
                         type="text"
                         value={res.name}
                         onChange={(e) => updateRes({ name: e.target.value })}
-                        className="w-40 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-semibold"
+                        className="w-36 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-semibold"
                       />
                       <select
                         value={res.resetMode}
@@ -295,7 +314,7 @@ export const RulesetEditorView: React.FC = () => {
                         worldId={activeWorld.id}
                         label=""
                         value={res.icon}
-                        color={res.color}
+                        color={res.iconColor ?? res.color}
                         onChange={(icon) => updateRes({ icon })}
                       />
                       <select
@@ -906,6 +925,28 @@ export const RulesetEditorView: React.FC = () => {
                 />
               </label>
             ))}
+            {current.boardMode === 'party_rpg' && (
+              <label className="p-2.5 rounded-lg bg-emerald-950/35 border border-emerald-500/40 space-y-1">
+                <span className="text-emerald-300 font-semibold block">
+                  Starting Party Size
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={current.maxBoardUnits}
+                  value={current.partyStartingSize ?? 3}
+                  onChange={(e) =>
+                    patch({
+                      partyStartingSize: Math.max(
+                        1,
+                        Math.min(current.maxBoardUnits, Number(e.target.value) || 1)
+                      ),
+                    })
+                  }
+                  className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 font-bold text-emerald-200"
+                />
+              </label>
+            )}
           </div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">

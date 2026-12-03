@@ -166,6 +166,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       { id: 'decks', label: 'Decks', icon: Layers },
       { id: 'rulesets', label: 'Rulesets', icon: ScrollText },
       { id: 'arena', label: 'Arena', icon: Swords },
+      { id: 'career', label: 'Career', icon: Trophy },
     ],
     ecosystem: [
       { id: 'roster', label: 'Roster', icon: Heart },

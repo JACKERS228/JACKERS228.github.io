@@ -13,7 +13,9 @@ import {
   activateSpecificAbility,
   appendLog,
   applyDamageToUnit,
+  createUnitFromCardInstance,
   evaluateCondition,
+  executeChoiceAction,
   findStatIdByRole,
   getUnitEffectiveStat,
   getUnitLifestealPct,
@@ -21,6 +23,7 @@ import {
   isUnitActionBlocked,
   isUnitUntargetable,
   processTurnStartStatuses,
+  pushToGraveyard,
   removeUntargetableOnAttack,
   triggerUnitAbilities,
   unitHasTaunt,
@@ -66,7 +69,17 @@ function buildDeckInstances(
           (world.settings.featureToggles.variations && card.variationArtOverrides[ref.variationId]) ||
           card.image;
         const baseStats = applyVariationBonus(card.stats, ref.variationId, world);
-        const traitAbilities = [...card.abilities];
+        const mergedAbilities = [...card.abilities];
+        if (world.settings.featureToggles.classes && card.classId) {
+          const cls = world.settings.classes.find((c) => c.id === card.classId);
+          if (cls?.abilities && cls.abilities.length > 0) {
+            for (const cab of cls.abilities) {
+              if (!mergedAbilities.some((a) => a.id === cab.id)) {
+                mergedAbilities.push(deepClone(cab));
+              }
+            }
+          }
+        }
         if (world.settings.featureToggles.personalityTraits) {
           for (const trId of card.traitIds) {
             const tr = world.settings.traits.find((item) => item.id === trId);
@@ -77,7 +90,7 @@ function buildDeckInstances(
               }
             }
             if (tr?.abilities && tr.abilities.length > 0) {
-              traitAbilities.push(...deepClone(tr.abilities));
+              mergedAbilities.push(...deepClone(tr.abilities));
             }
           }
         }
@@ -102,7 +115,7 @@ function buildDeckInstances(
           traitIds: [...card.traitIds],
           playCosts: { ...card.playCosts },
           stats: baseStats,
-          abilities: deepClone(traitAbilities),
+          abilities: deepClone(mergedAbilities),
           evolvesFromId: card.evolvesFromId,
           evolutionStage: card.evolutionStage,
         });
@@ -153,51 +166,14 @@ function buildDeckInstances(
   return instances;
 }
 
-function cardToUnit(
-  card: BattleCardInstance,
-  turn: number,
-  world: WorldData,
-  isActiveSlot: boolean
-): BattleUnit {
-  const hpStatId = findStatIdByRole(world.settings.stats, 'health') ?? 'stat_hp';
-  const maxHp = Math.max(1, card.stats[hpStatId] ?? 10);
-  return {
-    instanceId: card.instanceId,
-    cardKind: card.cardKind === 'pet' ? 'pet' : 'character',
-    entityId: card.entityId,
-    variationId: card.variationId,
-    setId: card.setId,
-    name: card.name,
-    image: card.image,
-    battler2D: card.battler2D,
-    rarityId: card.rarityId,
-    elementId: card.elementId,
-    classId: card.classId,
-    raceId: card.raceId,
-    traitIds: [...card.traitIds],
-    currentHp: maxHp,
-    maxHp,
-    stats: { ...card.stats },
-    baseStats: { ...card.stats },
-    abilities: deepClone(card.abilities),
-    abilityCooldowns: {},
-    attachedEquipment: [],
-    statuses: [],
-    summonedTurn: turn,
-    hasAttackedThisTurn: false,
-    hasUsedAbilityThisTurn: false,
-    isActiveSlot,
-    evolutionStage: card.evolutionStage ?? 1,
-  };
-}
-
 function initPlayerState(
   side: 'player' | 'opponent',
   name: string,
   deck: DeckDef,
   ruleset: BattleRuleset,
   world: WorldData,
-  rng: () => number
+  rng: () => number,
+  startingIds?: string[]
 ): PlayerBattleState {
   const shuffled = shuffle(buildDeckInstances(deck, world, ruleset), rng);
   const resources: Record<string, number> = {};
@@ -211,15 +187,33 @@ function initPlayerState(
   const board: BattleUnit[] = [];
 
   if (ruleset.boardMode === 'party_rpg') {
-    // Deploy up to maxBoardUnits non-equipment units immediately as the starting party
+    const partyLimit = Math.max(1, Math.min(ruleset.maxBoardUnits, ruleset.partyStartingSize ?? 3));
+    const pool = [...shuffled];
     const remaining: BattleCardInstance[] = [];
-    for (const c of shuffled) {
-      if (c.cardKind !== 'equipment' && board.length < ruleset.maxBoardUnits) {
-        board.push(cardToUnit(c, 1, world, board.length === 0));
-      } else {
-        remaining.push(c);
+
+    if (startingIds && startingIds.length > 0) {
+      // Deploy user/preset selected starting party in chosen order (matching entityId or instanceId)
+      for (const wantedId of startingIds) {
+        if (board.length >= partyLimit) break;
+        const matchIdx = pool.findIndex(
+          (c) => c.cardKind !== 'equipment' && (c.instanceId === wantedId || c.entityId === wantedId)
+        );
+        if (matchIdx >= 0) {
+          const [picked] = pool.splice(matchIdx, 1);
+          board.push(createUnitFromCardInstance(picked, 1, world, board.length === 0));
+        }
+      }
+      remaining.push(...pool);
+    } else {
+      for (const c of pool) {
+        if (c.cardKind !== 'equipment' && board.length < partyLimit) {
+          board.push(createUnitFromCardInstance(c, 1, world, board.length === 0));
+        } else {
+          remaining.push(c);
+        }
       }
     }
+
     while (hand.length < ruleset.startingHandSize && remaining.length > 0) {
       const next = remaining.shift();
       if (next) hand.push(next);
@@ -266,16 +260,26 @@ export function createMatch(
   ruleset: BattleRuleset,
   world: WorldData,
   mode: 'ai' | 'hotseat' = 'ai',
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  options?: { playerStartingIds?: string[]; opponentStartingIds?: string[] }
 ): MatchState {
-  const player = initPlayerState('player', playerDeck.name || 'Player 1', playerDeck, ruleset, world, rng);
+  const player = initPlayerState(
+    'player',
+    playerDeck.name || 'Player 1',
+    playerDeck,
+    ruleset,
+    world,
+    rng,
+    options?.playerStartingIds
+  );
   const opponent = initPlayerState(
     'opponent',
     mode === 'ai' ? `${opponentDeck.name} (AI)` : opponentDeck.name || 'Player 2',
     opponentDeck,
     ruleset,
     world,
-    rng
+    rng,
+    options?.opponentStartingIds
   );
 
   const match: MatchState = {
@@ -347,30 +351,75 @@ function cleanupDefeatedUnits(
 
     owner.board = owner.board.filter((u) => u.currentHp > 0);
     for (const unit of fallen) {
-      appendLog(match, side, `${unit.name} was defeated!`, 'ko');
-      triggerUnitAbilities('on_defeat', unit, side, undefined, match, world, ruleset, rng);
-      enemy.koCount += 1;
-      grantResourceReward(enemy, 'on_ko', ruleset, match);
-
-      // Move to graveyard
-      if (unit.cardKind !== 'token') {
-        owner.graveyard.push({
-          instanceId: unit.instanceId,
-          cardKind: unit.cardKind,
-          entityId: unit.entityId,
-          variationId: unit.variationId,
-          setId: unit.setId,
-          name: unit.name,
-          image: unit.image,
-          rarityId: unit.rarityId,
-          elementId: unit.elementId,
-          classId: unit.classId,
-          raceId: unit.raceId,
-          traitIds: unit.traitIds,
-          playCosts: {},
-          stats: unit.baseStats,
-          abilities: unit.abilities,
+      if (unit.selfDestroyed) {
+        appendLog(
+          match,
+          side,
+          `${unit.name} sacrificed itself (no KO bonus awarded to ${enemy.name}).`,
+          'ko',
+          { sourceCardName: unit.name, sourceCardKind: unit.cardKind }
+        );
+      } else {
+        appendLog(match, side, `${unit.name} was defeated!`, 'ko', {
+          sourceCardName: unit.name,
+          sourceCardKind: unit.cardKind,
         });
+      }
+
+      triggerUnitAbilities('on_defeat', unit, side, undefined, match, world, ruleset, rng);
+
+      if (!unit.selfDestroyed) {
+        enemy.koCount += 1;
+        grantResourceReward(enemy, 'on_ko', ruleset, match);
+      }
+
+      // Move unit & any attached equipment into ordered graveyard
+      if (unit.cardKind !== 'token') {
+        pushToGraveyard(
+          owner,
+          {
+            instanceId: unit.instanceId,
+            cardKind: unit.cardKind,
+            entityId: unit.entityId,
+            variationId: unit.variationId,
+            setId: unit.setId,
+            name: unit.name,
+            image: unit.image,
+            battler2D: unit.battler2D,
+            rarityId: unit.rarityId,
+            elementId: unit.elementId,
+            classId: unit.classId,
+            raceId: unit.raceId,
+            traitIds: unit.traitIds,
+            playCosts: {},
+            stats: unit.baseStats,
+            abilities: unit.abilities,
+            evolutionStage: unit.evolutionStage,
+          },
+          match.turn
+        );
+      }
+      for (const eq of unit.attachedEquipment) {
+        const eqDef = world.studio.equipment.find((e) => e.id === eq.equipmentDefId);
+        pushToGraveyard(
+          owner,
+          {
+            instanceId: eq.instanceId,
+            cardKind: 'equipment',
+            entityId: eq.equipmentDefId,
+            variationId: world.settings.variations[0]?.id ?? 'var_std',
+            setId: eqDef?.setId,
+            name: eq.name,
+            image: eq.image,
+            rarityId: eqDef?.rarityId ?? world.settings.rarities[0]?.id ?? 'rar_common',
+            traitIds: [],
+            playCosts: eqDef?.playCosts ?? {},
+            stats: eq.statBonuses,
+            abilities: eq.abilities,
+            slotId: eq.slotId,
+          },
+          match.turn
+        );
       }
     }
 
@@ -478,7 +527,8 @@ export function playCardFromHand(
   ruleset: BattleRuleset,
   world: WorldData,
   targetId?: string,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  options?: { playToBench?: boolean }
 ): { match: MatchState; error?: string } {
   if (prevMatch.winner || prevMatch.activeSide !== side) {
     return { match: prevMatch, error: 'Not your active turn.' };
@@ -530,10 +580,32 @@ export function playCardFromHand(
       abilities: deepClone(card.abilities),
     });
 
-    appendLog(match, side, `${owner.name} equipped ${card.name} onto ${targetUnit.name}.`, 'equip');
+    appendLog(
+      match,
+      side,
+      `${owner.name} equipped ${card.name} onto ${targetUnit.name}.`,
+      'equip',
+      {
+        sourceCardName: card.name,
+        sourceCardKind: 'equipment',
+        sourceEquipmentName: card.name,
+        hostCardName: targetUnit.name,
+      }
+    );
+    if (!match.recentEvents) match.recentEvents = [];
+    match.recentEvents.push({
+      id: makeId('ev'),
+      kind: 'equip',
+      side,
+      unitId: targetUnit.instanceId,
+      cardName: card.name,
+      sourceCardName: card.name,
+      targetName: targetUnit.name,
+      createdAt: Date.now(),
+    });
     grantResourceReward(owner, 'on_card_play', ruleset, match);
 
-    // Trigger on_equip abilities on the attached equipment
+    // Trigger on_equip abilities on the attached equipment (with equipment attribution)
     for (const ab of card.abilities) {
       if (ab.trigger !== 'on_equip') continue;
       const tempUnit: BattleUnit = {
@@ -541,12 +613,18 @@ export function playCardFromHand(
         abilities: [ab],
         attachedEquipment: [],
       };
-      triggerUnitAbilities('on_equip', tempUnit, side, targetUnit.instanceId, match, world, ruleset, rng);
+      triggerUnitAbilities('on_equip', tempUnit, side, targetUnit.instanceId, match, world, ruleset, rng, 0, {
+        sourceCardName: card.name,
+        sourceCardKind: 'equipment',
+        sourceEquipmentName: card.name,
+        hostCardName: targetUnit.name,
+      });
       // Merge modified targetUnit stats/statuses back if tempUnit === self
       targetUnit.statuses = tempUnit.statuses;
       targetUnit.stats = tempUnit.stats;
       targetUnit.currentHp = tempUnit.currentHp;
       targetUnit.maxHp = tempUnit.maxHp;
+      targetUnit.selfDestroyed = tempUnit.selfDestroyed;
     }
 
     cleanupDefeatedUnits(match, world, ruleset, rng);
@@ -595,18 +673,22 @@ export function playCardFromHand(
       baseUnit.currentHp = Math.min(baseUnit.maxHp, baseUnit.currentHp + Math.max(0, baseUnit.maxHp - oldMax));
       baseUnit.abilities = deepClone(card.abilities);
 
-      appendLog(match, side, `${owner.name} evolved unit into ${baseUnit.name} (Stage ${baseUnit.evolutionStage})!`, 'evolve');
-      if (side === 'opponent') {
-        if (!match.recentEvents) match.recentEvents = [];
-        match.recentEvents.push({
-          id: makeId('ev'),
-          kind: 'opponent_play',
-          side,
-          unitId: baseUnit.instanceId,
-          cardName: baseUnit.name,
-          createdAt: Date.now(),
-        });
-      }
+      appendLog(
+        match,
+        side,
+        `${owner.name} evolved unit into ${baseUnit.name} (Stage ${baseUnit.evolutionStage})!`,
+        'evolve',
+        { sourceCardName: baseUnit.name, sourceCardKind: 'character' }
+      );
+      if (!match.recentEvents) match.recentEvents = [];
+      match.recentEvents.push({
+        id: makeId('ev'),
+        kind: side === 'opponent' ? 'opponent_play' : 'evolve',
+        side,
+        unitId: baseUnit.instanceId,
+        cardName: baseUnit.name,
+        createdAt: Date.now(),
+      });
       grantResourceReward(owner, 'on_card_play', ruleset, match);
       triggerUnitAbilities('on_evolve', baseUnit, side, undefined, match, world, ruleset, rng);
       triggerUnitAbilities('on_play', baseUnit, side, undefined, match, world, ruleset, rng);
@@ -627,22 +709,35 @@ export function playCardFromHand(
   deductPlayCosts(owner, card.playCosts, ruleset);
   owner.hand.splice(cardIdx, 1);
 
-  const isActive = owner.board.length === 0;
-  const newUnit = cardToUnit(card, match.turn, world, isActive);
+  const hasActiveUnit = owner.board.some((u) => u.isActiveSlot);
+  const isActive =
+    ruleset.boardMode === 'active_bench'
+      ? options?.playToBench
+        ? false
+        : !hasActiveUnit
+      : owner.board.length === 0;
+  const newUnit = createUnitFromCardInstance(card, match.turn, world, isActive);
   owner.board.push(newUnit);
 
-  appendLog(match, side, `${owner.name} summoned ${newUnit.name}.`, 'summon');
-  if (side === 'opponent') {
-    if (!match.recentEvents) match.recentEvents = [];
-    match.recentEvents.push({
-      id: makeId('ev'),
-      kind: 'opponent_play',
-      side,
-      unitId: newUnit.instanceId,
-      cardName: newUnit.name,
-      createdAt: Date.now(),
-    });
-  }
+  const zoneNote =
+    ruleset.boardMode === 'active_bench'
+      ? newUnit.isActiveSlot
+        ? ' to Active slot'
+        : ' to Bench'
+      : '';
+  appendLog(match, side, `${owner.name} summoned ${newUnit.name}${zoneNote}.`, 'summon', {
+    sourceCardName: newUnit.name,
+    sourceCardKind: newUnit.cardKind,
+  });
+  if (!match.recentEvents) match.recentEvents = [];
+  match.recentEvents.push({
+    id: makeId('ev'),
+    kind: side === 'opponent' ? 'opponent_play' : 'player_play',
+    side,
+    unitId: newUnit.instanceId,
+    cardName: newUnit.name,
+    createdAt: Date.now(),
+  });
   grantResourceReward(owner, 'on_card_play', ruleset, match);
   triggerUnitAbilities('on_play', newUnit, side, targetId, match, world, ruleset, rng);
   cleanupDefeatedUnits(match, world, ruleset, rng);
@@ -727,7 +822,21 @@ export function attackTarget(
     triggerUnitAbilities('on_attack', attacker, side, undefined, match, world, ruleset, rng);
 
     enemy.hp = Math.max(0, enemy.hp - atkPower);
-    appendLog(match, side, `${attacker.name} attacked ${enemy.name} directly for ${atkPower} damage!`, 'damage');
+    appendLog(match, side, `${attacker.name} attacked ${enemy.name} directly for ${atkPower} damage!`, 'damage', {
+      sourceCardName: attacker.name,
+      sourceCardKind: attacker.cardKind,
+    });
+    if (!match.recentEvents) match.recentEvents = [];
+    match.recentEvents.push({
+      id: makeId('ev'),
+      kind: 'attack',
+      side,
+      unitId: attacker.instanceId,
+      cardName: attacker.name,
+      targetName: enemy.name,
+      damage: atkPower,
+      createdAt: Date.now(),
+    });
 
     const lsPct = getUnitLifestealPct(attacker, world.settings);
     if (lsPct > 0 && atkPower > 0) {
@@ -771,7 +880,22 @@ export function attackTarget(
   const dealt = applyDamageToUnit(defender, rawDamage, world.settings, match, false);
 
   const multTag = mult > 1 ? ' (Super Effective!)' : mult < 1 ? ' (Resisted)' : '';
-  appendLog(match, side, `${attacker.name} struck ${defender.name} for ${dealt} damage${multTag}.`, 'damage');
+  appendLog(match, side, `${attacker.name} struck ${defender.name} for ${dealt} damage${multTag}.`, 'damage', {
+    sourceCardName: attacker.name,
+    sourceCardKind: attacker.cardKind,
+  });
+  if (!match.recentEvents) match.recentEvents = [];
+  match.recentEvents.push({
+    id: makeId('ev'),
+    kind: 'attack',
+    side,
+    unitId: attacker.instanceId,
+    targetUnitId: defender.instanceId,
+    cardName: attacker.name,
+    targetName: defender.name,
+    damage: dealt,
+    createdAt: Date.now(),
+  });
 
   const lsPct = getUnitLifestealPct(attacker, world.settings);
   if (lsPct > 0 && dealt > 0) {
@@ -832,11 +956,33 @@ export function useActivatedAbility(
   const unit = owner.board.find((u) => u.instanceId === unitId);
   if (!unit) return { match: prevMatch, error: 'Unit not found.' };
 
-  const allAbilities = [...unit.abilities, ...unit.attachedEquipment.flatMap((eq) => eq.abilities)];
-  const ab = allAbilities.find((a) => a.id === abilityId && a.trigger === 'activated');
+  const ownAb = unit.abilities.find((a) => a.id === abilityId && a.trigger === 'activated');
+  let ab = ownAb;
+  let sourceMeta: {
+    sourceCardName?: string;
+    sourceCardKind?: 'character' | 'pet' | 'equipment' | 'token';
+    sourceEquipmentName?: string;
+    hostCardName?: string;
+  } = { sourceCardName: unit.name, sourceCardKind: unit.cardKind };
+
+  if (!ab) {
+    for (const eq of unit.attachedEquipment) {
+      const foundEqAb = eq.abilities.find((a) => a.id === abilityId && a.trigger === 'activated');
+      if (foundEqAb) {
+        ab = foundEqAb;
+        sourceMeta = {
+          sourceCardName: eq.name,
+          sourceCardKind: 'equipment',
+          sourceEquipmentName: eq.name,
+          hostCardName: unit.name,
+        };
+        break;
+      }
+    }
+  }
   if (!ab) return { match: prevMatch, error: 'Activated ability not found.' };
 
-  const res = activateSpecificAbility(ab, unit, side, targetId, match, world, ruleset, rng);
+  const res = activateSpecificAbility(ab, unit, side, targetId, match, world, ruleset, rng, sourceMeta);
   if (!res.ok) return { match: prevMatch, error: res.error };
 
   unit.hasUsedAbilityThisTurn = true;
@@ -866,7 +1012,36 @@ export function swapActiveUnit(
   for (const u of owner.board) {
     u.isActiveSlot = u.instanceId === benchUnitId;
   }
-  appendLog(match, side, `${owner.name} switched Active unit to ${target.name}.`, 'info');
+  appendLog(match, side, `${owner.name} switched Active unit to ${target.name}.`, 'info', {
+    sourceCardName: target.name,
+    sourceCardKind: target.cardKind,
+  });
+  return { match };
+}
+
+export function resolvePendingChoice(
+  prevMatch: MatchState,
+  selectedInstanceIds: string[],
+  ruleset: BattleRuleset,
+  world: WorldData,
+  rng: () => number = Math.random
+): { match: MatchState; error?: string } {
+  const choice = prevMatch.pendingChoice;
+  if (!choice) return { match: prevMatch, error: 'No pending card selection.' };
+  if (selectedInstanceIds.length < choice.minSelect) {
+    return {
+      match: prevMatch,
+      error: `Select at least ${choice.minSelect} card(s).`,
+    };
+  }
+  const match = deepClone(prevMatch);
+  match.recentFx = [];
+  match.recentEvents = [];
+  match.pendingChoice = null;
+
+  executeChoiceAction(match, choice, selectedInstanceIds, ruleset, world, rng);
+  cleanupDefeatedUnits(match, world, ruleset, rng);
+  checkWinCondition(match, ruleset);
   return { match };
 }
 

@@ -19,6 +19,7 @@ export const CardCreatorView: React.FC = () => {
     addDirectToCollection,
     addCharacterToEcosystem,
     updateSettings,
+    setSubTab,
   } = useGameStore();
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -28,6 +29,7 @@ export const CardCreatorView: React.FC = () => {
   const [rarityFilter, setRarityFilter] = useState('all');
   const [toast, setToast] = useState<string | null>(null);
   const [showBalanceModal, setShowBalanceModal] = useState(false);
+  const [balanceKindFilter, setBalanceKindFilter] = useState<'all' | 'character' | 'pet' | 'equipment'>('all');
 
   if (!activeWorld) return null;
   const { settings, studio } = activeWorld;
@@ -858,15 +860,40 @@ export const CardCreatorView: React.FC = () => {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {(['all', 'character', 'pet', 'equipment'] as const).map((kf) => (
+                <button
+                  key={kf}
+                  type="button"
+                  onClick={() => setBalanceKindFilter(kf)}
+                  className={`px-2.5 py-1 rounded-lg border font-semibold ${
+                    balanceKindFilter === kf
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  {kf === 'all'
+                    ? `All (${balanceReport.cards.length})`
+                    : kf === 'character'
+                      ? `Characters (${balanceReport.cards.filter((c) => c.cardKind === 'character').length})`
+                      : kf === 'pet'
+                        ? `Companions (${balanceReport.cards.filter((c) => c.cardKind === 'pet').length})`
+                        : `Equipment (${balanceReport.cards.filter((c) => c.cardKind === 'equipment').length})`}
+                </button>
+              ))}
+            </div>
+
             <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-xs">
-              {balanceReport.cards.length === 0 ? (
+              {balanceReport.cards.filter((c) => balanceKindFilter === 'all' || c.cardKind === balanceKindFilter).length === 0 ? (
                 <div className="py-10 text-center text-slate-500">
-                  Create Character Cards in Studio to inspect roster balance.
+                  Create Character Cards, Companions, or Equipment in Studio to inspect roster balance.
                 </div>
               ) : (
-                balanceReport.cards.map((rep) => (
+                balanceReport.cards
+                  .filter((c) => balanceKindFilter === 'all' || c.cardKind === balanceKindFilter)
+                  .map((rep) => (
                   <div
-                    key={rep.cardId}
+                    key={`${rep.cardKind}:${rep.cardId}`}
                     className={`rounded-xl border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                       rep.status === 'overpowered'
                         ? 'bg-rose-950/25 border-rose-500/45'
@@ -878,12 +905,20 @@ export const CardCreatorView: React.FC = () => {
                     <div className="space-y-1 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-slate-100">{rep.cardName}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-200 border border-slate-700 uppercase">
+                          {rep.cardKind === 'pet' ? 'Companion' : rep.cardKind}
+                        </span>
                         <span
                           className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-white/15"
                           style={{ backgroundColor: `${rep.rarityColor}28`, color: rep.rarityColor }}
                         >
                           {rep.rarityName}
                         </span>
+                        {rep.isSelfSacrifice && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/20 text-purple-200 border border-purple-400/40">
+                            Self-Sacrifice (OP Exempt)
+                          </span>
+                        )}
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase inline-flex items-center gap-1 ${
                             rep.status === 'overpowered'
@@ -921,11 +956,21 @@ export const CardCreatorView: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setShowBalanceModal(false);
-                        setEditingId(rep.cardId);
+                        if (rep.cardKind === 'character') {
+                          setEditingId(rep.cardId);
+                        } else if (rep.cardKind === 'pet') {
+                          setSubTab('pets');
+                        } else {
+                          setSubTab('equipment');
+                        }
                       }}
                       className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold shrink-0"
                     >
-                      Tune Card
+                      {rep.cardKind === 'character'
+                        ? 'Tune Card'
+                        : rep.cardKind === 'pet'
+                          ? 'Open Companions'
+                          : 'Open Equipment'}
                     </button>
                   </div>
                 ))

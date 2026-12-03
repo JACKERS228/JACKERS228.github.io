@@ -274,51 +274,54 @@ export const DeckBuilderView: React.FC = () => {
               </div>
             )}
 
-            <div className="space-y-1.5 max-h-[45vh] overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-h-[58vh] overflow-y-auto pr-1 pt-2">
               {openDeck.cards.map((ref) => {
                 const entity = resolveEntity(ref.cardKind, ref.entityId);
                 if (!entity) return null;
-                const varDef = settings.variations.find((v) => v.id === ref.variationId);
                 return (
                   <div
                     key={`${ref.cardKind}:${ref.entityId}:${ref.variationId}`}
-                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800 text-xs"
+                    className="flex flex-col items-center gap-2 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800"
                   >
-                    <div className="min-w-0">
-                      <div className="font-semibold text-slate-100 truncate">
-                        {entity.name}{' '}
-                        {varDef && varDef.id !== settings.variations[0]?.id && (
-                          <span className="text-[10px] text-amber-300">[{varDef.badgeText}]</span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-slate-400 capitalize">{ref.cardKind}</div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
+                    <CardRenderer
+                      world={activeWorld}
+                      kind={ref.cardKind}
+                      entity={entity}
+                      variationId={ref.variationId}
+                      promoStatBoosts={ref.promoStatBoosts}
+                      promoLabel={ref.promoLabel}
+                      quantityBadge={ref.count}
+                      size="sm"
+                      disable3D
+                    />
+                    <div className="flex items-center justify-center gap-2 bg-slate-950 px-3 py-1 rounded-full border border-slate-800 text-xs w-full">
                       <button
                         type="button"
                         onClick={() =>
                           adjustCardCount(openDeck, ref.cardKind, ref.entityId, ref.variationId, -1, 99)
                         }
                         className="p-1 text-slate-400 hover:text-rose-400"
+                        title="Remove 1 copy"
                       >
-                        <Minus size={12} />
+                        <Minus size={13} />
                       </button>
-                      <span className="font-bold text-amber-300 w-5 text-center">{ref.count}</span>
+                      <span className="font-bold text-amber-300 px-2">{ref.count} in deck</span>
                       <button
                         type="button"
                         onClick={() =>
                           adjustCardCount(openDeck, ref.cardKind, ref.entityId, ref.variationId, 1, 99)
                         }
                         className="p-1 text-slate-400 hover:text-emerald-400"
+                        title="Add 1 copy"
                       >
-                        <Plus size={12} />
+                        <Plus size={13} />
                       </button>
                     </div>
                   </div>
                 );
               })}
               {openDeck.cards.length === 0 && (
-                <div className="text-xs text-slate-500 text-center py-6">
+                <div className="col-span-full text-xs text-slate-500 text-center py-6">
                   Click any card on the left to add it to this deck!
                 </div>
               )}

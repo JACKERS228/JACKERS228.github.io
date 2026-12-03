@@ -19,7 +19,7 @@ export const CurrencyIcon: React.FC<CurrencyIconProps> = ({
       icon={currency?.icon}
       fallbackLucide="Coins"
       size={size}
-      color={currency?.color ?? '#fbbf24'}
+      color={currency?.iconColor ?? currency?.color ?? '#fbbf24'}
       className={className}
     />
   );
@@ -45,13 +45,14 @@ export const CurrencyAmount: React.FC<CurrencyAmountProps> = ({
   const mode = currency?.iconDisplayMode ?? 'both';
   const label = useShortLabel ? currency?.shortLabel ?? currency?.name : currency?.name;
   const shouldShowName = Boolean(label) && (mode === 'label_only' || (mode === 'both' && showName));
+  const labelCol = currency?.labelColor ?? currency?.color ?? '#fbbf24';
   return (
     <span data-icon-display-mode={mode} className={`inline-flex items-center gap-1 ${className}`}>
       {mode !== 'label_only' && <CurrencyIcon currency={currency} size={size} />}
-      <span className="font-bold" style={{ color: currency?.color ?? '#fbbf24' }}>
+      <span className="font-bold" style={{ color: labelCol }}>
         {amount}
       </span>
-      {shouldShowName && <span>{label}</span>}
+      {shouldShowName && <span style={{ color: labelCol }}>{label}</span>}
     </span>
   );
 };

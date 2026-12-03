@@ -74,6 +74,9 @@ const EFFECT_TYPES: Array<{ value: EffectType; label: string }> = [
   { value: 'summon_token', label: 'Summon Token Unit' },
   { value: 'trigger_evolve', label: 'Trigger Evolution' },
   { value: 'destroy', label: 'Destroy Target' },
+  { value: 'revive_from_graveyard', label: 'Revive Card from Graveyard' },
+  { value: 'search_deck_discard', label: 'Select Card from Deck to Discard' },
+  { value: 'search_deck_play', label: 'Select Card from Deck to Force-Play' },
 ];
 
 const CONDITIONS: Array<{ value: AbilityConditionKind; label: string }> = [
@@ -140,6 +143,25 @@ function summarizeAbility(ab: AbilityDef, world: WorldData): string {
         return `Evolve ${tgt}`;
       case 'destroy':
         return `Destroy ${tgt}`;
+      case 'revive_from_graveyard': {
+        const who = eff.deckSource === 'opponent' ? "opponent's" : 'your';
+        const dest = eff.reviveDestination === 'hand' ? 'hand' : 'board';
+        return `Revive ${Math.max(1, eff.amount || 1)} card(s) from ${who} graveyard to ${dest}`;
+      }
+      case 'search_deck_discard': {
+        const who = eff.deckSource === 'self' ? 'your' : "opponent's";
+        return `Select ${Math.max(1, eff.amount || 1)} card(s) from ${who} deck and discard`;
+      }
+      case 'search_deck_play': {
+        const who = eff.deckSource === 'opponent' ? "opponent's" : 'your';
+        const sideLbl =
+          eff.forcePlaySide === 'caster'
+            ? 'your board'
+            : eff.forcePlaySide === 'owner'
+              ? `${eff.deckSource === 'opponent' ? "opponent's" : 'your'} board`
+              : "owner's board";
+        return `Select ${Math.max(1, eff.amount || 1)} card(s) from ${who} deck and play onto ${sideLbl}`;
+      }
       default:
         return eff.type;
     }
@@ -331,17 +353,75 @@ export const AbilityBuilder: React.FC<AbilityBuilderProps> = ({
                   ))}
                 </select>
 
-                <select
-                  value={eff.target}
-                  onChange={(e) => updateEffect(abIdx, effIdx, { target: e.target.value as AbilityTarget })}
-                  className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
-                >
-                  {TARGETS.filter(
-                    (tg) => tg.value !== 'equipped_host' || context === 'equipment' || eff.target === 'equipped_host'
-                  ).map((tg) => (
-                    <option key={tg.value} value={tg.value}>{tg.label}</option>
-                  ))}
-                </select>
+                {eff.type !== 'revive_from_graveyard' &&
+                  eff.type !== 'search_deck_discard' &&
+                  eff.type !== 'search_deck_play' && (
+                    <select
+                      value={eff.target}
+                      onChange={(e) => updateEffect(abIdx, effIdx, { target: e.target.value as AbilityTarget })}
+                      className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                    >
+                      {TARGETS.filter(
+                        (tg) => tg.value !== 'equipped_host' || context === 'equipment' || eff.target === 'equipped_host'
+                      ).map((tg) => (
+                        <option key={tg.value} value={tg.value}>{tg.label}</option>
+                      ))}
+                    </select>
+                  )}
+
+                {(eff.type === 'revive_from_graveyard' ||
+                  eff.type === 'search_deck_discard' ||
+                  eff.type === 'search_deck_play') && (
+                  <>
+                    <select
+                      value={
+                        eff.deckSource ??
+                        (eff.type === 'search_deck_discard' ? 'opponent' : 'self')
+                      }
+                      onChange={(e) =>
+                        updateEffect(abIdx, effIdx, {
+                          deckSource: e.target.value as 'self' | 'opponent',
+                        })
+                      }
+                      className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                    >
+                      <option value="self">
+                        {eff.type === 'revive_from_graveyard' ? 'Your Graveyard' : 'Your Deck'}
+                      </option>
+                      <option value="opponent">
+                        {eff.type === 'revive_from_graveyard' ? "Opponent's Graveyard" : "Opponent's Deck"}
+                      </option>
+                    </select>
+                    {eff.type === 'revive_from_graveyard' && (
+                      <select
+                        value={eff.reviveDestination ?? 'board'}
+                        onChange={(e) =>
+                          updateEffect(abIdx, effIdx, {
+                            reviveDestination: e.target.value as 'board' | 'hand',
+                          })
+                        }
+                        className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                      >
+                        <option value="board">To Board</option>
+                        <option value="hand">To Hand</option>
+                      </select>
+                    )}
+                    {eff.type === 'search_deck_play' && (
+                      <select
+                        value={eff.forcePlaySide ?? 'owner'}
+                        onChange={(e) =>
+                          updateEffect(abIdx, effIdx, {
+                            forcePlaySide: e.target.value as 'caster' | 'owner',
+                          })
+                        }
+                        className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                      >
+                        <option value="owner">Play on Owner&apos;s Board</option>
+                        <option value="caster">Play on Your Board</option>
+                      </select>
+                    )}
+                  </>
+                )}
 
                 {eff.type !== 'destroy' &&
                   eff.type !== 'trigger_evolve' &&

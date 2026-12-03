@@ -54,6 +54,8 @@ export interface CardSetDef {
   code: string;
   description: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   icon?: IconRef;
   iconDisplayMode?: IconDisplayMode;
   bannerImage?: ImageRef;
@@ -66,6 +68,8 @@ export interface CurrencyDef {
   name: string;
   shortLabel: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   icon: IconRef;
   iconDisplayMode?: IconDisplayMode;
   startingAmount: number;
@@ -100,6 +104,8 @@ export interface RarityDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   foilStyle: FoilStyle;
   defaultWeight: number;
   statMultiplier: number;
@@ -146,6 +152,8 @@ export interface StatDef {
   name: string;
   shortLabel: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   min: number;
   max: number;
   defaultValue: number;
@@ -178,6 +186,8 @@ export interface VariationDef {
   pullChance: number;
   statBonusPct: number;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   icon?: IconRef;
   iconDisplayMode?: IconDisplayMode;
   replaceTextWithIcon?: boolean;
@@ -187,6 +197,8 @@ export interface ElementDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   icon: IconRef;
   iconDisplayMode?: IconDisplayMode;
 }
@@ -195,16 +207,22 @@ export interface ClassDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   description: string;
   icon?: IconRef;
   iconDisplayMode?: IconDisplayMode;
   replaceTextWithIcon?: boolean;
+  /** Shared battle abilities granted to all cards of this class */
+  abilities?: AbilityDef[];
 }
 
 export interface RaceDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   description: string;
   defaultLifespan?: number;
   icon?: IconRef;
@@ -218,6 +236,8 @@ export interface TraitDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   category: TraitCategory;
   description: string;
   icon?: IconRef;
@@ -248,6 +268,8 @@ export interface StatusDef {
   name: string;
   description: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   icon: IconRef;
   iconDisplayMode?: IconDisplayMode;
   replaceTextWithIcon?: boolean;
@@ -261,6 +283,8 @@ export interface PetCategoryDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   icon?: IconRef;
   iconDisplayMode?: IconDisplayMode;
   replaceTextWithIcon?: boolean;
@@ -270,6 +294,9 @@ export interface EquipmentSlotDef {
   id: string;
   name: string;
   maxEquipped: number;
+  color?: string;
+  iconColor?: string;
+  labelColor?: string;
   icon?: IconRef;
   iconDisplayMode?: IconDisplayMode;
   replaceTextWithIcon?: boolean;
@@ -279,6 +306,8 @@ export interface BossTierDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   badgeText: string;
   icon?: IconRef;
   iconDisplayMode?: IconDisplayMode;
@@ -290,6 +319,8 @@ export interface RelationshipTypeDef {
   id: string;
   name: string;
   color: string;
+  iconColor?: string;
+  labelColor?: string;
   isRomantic?: boolean;
   isMarriage?: boolean;
   isHostile?: boolean;

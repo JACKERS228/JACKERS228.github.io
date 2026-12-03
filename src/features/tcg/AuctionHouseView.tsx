@@ -33,6 +33,14 @@ import { getActiveProfile } from '../../engine/profileEconomy';
 import { useGameStore } from '../../store/useGameStore';
 import type { CardKind, MarketAssetSpec, MarketItemType, MarketListing } from '../../types';
 
+interface MarketDealModalInfo {
+  title: string;
+  subtitle?: string;
+  isError?: boolean;
+  currencySummary?: Array<{ label: string; currencyId: string; amount: number; sign: '+' | '-' }>;
+  details?: string[];
+}
+
 export const AuctionHouseView: React.FC = () => {
   const {
     activeWorld,
@@ -53,7 +61,7 @@ export const AuctionHouseView: React.FC = () => {
   const [haggleTargetId, setHaggleTargetId] = useState<string | null>(null);
   const [haggleOffer, setHaggleOffer] = useState(50);
   const [bidDrafts, setBidDrafts] = useState<Record<string, number>>({});
-  const [banner, setBanner] = useState<{ text: string; isError: boolean } | null>(null);
+  const [dealModal, setDealModal] = useState<MarketDealModalInfo | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Player Sell Form (Single Multi-Copy or Bundle Lot)
@@ -137,7 +145,29 @@ export const AuctionHouseView: React.FC = () => {
     ? market.listings.find((l) => l.id === haggleTargetId)
     : undefined;
 
-  const notify = (text: string, isError = false) => setBanner({ text, isError });
+  const openDealModal = (
+    title: string,
+    options?: {
+      subtitle?: string;
+      isError?: boolean;
+      currencySummary?: Array<{ label: string; currencyId: string; amount: number; sign: '+' | '-' }>;
+      details?: string[];
+    }
+  ) => {
+    setDealModal({
+      title,
+      subtitle: options?.subtitle,
+      isError: options?.isError,
+      currencySummary: options?.currencySummary,
+      details: options?.details,
+    });
+  };
+
+  const notify = (text: string, isError = false) =>
+    openDealModal(isError ? 'Market Notice' : 'Market Update', {
+      subtitle: text,
+      isError,
+    });
 
   const resolveListingDisplay = (l: MarketListing) => {
     if (l.itemType === 'bundle') {
@@ -446,13 +476,30 @@ export const AuctionHouseView: React.FC = () => {
             onClick={() => {
               const res = advanceAuctionRound();
               if (!res.ok) {
-                notify(`Advance Round cooling down (${res.remainingSec ?? advanceRemainingSec}s left).`, true);
+                openDealModal('Auction Cooldown', {
+                  subtitle: `Advance Round cooling down (${res.remainingSec ?? advanceRemainingSec}s left).`,
+                  isError: true,
+                });
                 return;
               }
-              notify(
-                res.events.length > 0 ? res.events[0] : 'Auction round advanced — bids & trades evaluated!',
-                false
-              );
+              const revEntries = Object.entries(res.revenueByCurrency ?? {})
+                .filter(([, amt]) => amt > 0)
+                .map(([cid, amt]) => ({
+                  label: 'Earned from Player Sales',
+                  currencyId: cid,
+                  amount: amt,
+                  sign: '+' as const,
+                }));
+              openDealModal('Auction & Trade Round Completed', {
+                subtitle:
+                  revEntries.length > 0
+                    ? `Sales settled & ${res.events.length} market event(s) resolved!`
+                    : res.events.length > 0
+                      ? `${res.events.length} market event(s) resolved this round.`
+                      : 'Bids, player listings, and NPC trade offers were evaluated.',
+                currencySummary: revEntries,
+                details: res.events,
+              });
             }}
             className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-xs font-extrabold text-white inline-flex items-center gap-1.5"
           >
@@ -479,20 +526,7 @@ export const AuctionHouseView: React.FC = () => {
         </div>
       </div>
 
-      {banner && (
-        <div
-          className={`px-3.5 py-2 rounded-xl border text-xs flex items-center justify-between ${
-            banner.isError
-              ? 'bg-rose-950/60 border-rose-500/40 text-rose-200'
-              : 'bg-emerald-950/50 border-emerald-500/40 text-emerald-200'
-          }`}
-        >
-          <span>{banner.text}</span>
-          <button type="button" onClick={() => setBanner(null)} className="text-slate-400 hover:text-white">
-            <X size={13} />
-          </button>
-        </div>
-      )}
+      {/* Top banner replaced by informative Deal & Transaction Summary Modal */}
 
       {/* Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -690,10 +724,20 @@ export const AuctionHouseView: React.FC = () => {
                             type="button"
                             onClick={() => {
                               const res = buyMarketListing(listing.id);
-                              notify(
-                                res.ok ? `Purchased ${disp.title}!` : res.error ?? 'Could not purchase.',
-                                !res.ok
-                              );
+                              if (res.ok) {
+                                openDealModal('Purchase Completed', {
+                                  subtitle: `Bought ${listing.quantity}× ${disp.title} from ${listing.sellerName}.`,
+                                  currencySummary: [
+                                    { label: 'Paid', currencyId: listing.currencyId, amount: totalAsking, sign: '-' },
+                                  ],
+                                  details: [`Added ${listing.quantity}× ${disp.title} to your inventory.`],
+                                });
+                              } else {
+                                openDealModal('Purchase Failed', {
+                                  subtitle: res.error ?? 'Could not purchase listing.',
+                                  isError: true,
+                                });
+                              }
                             }}
                             className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold"
                           >
@@ -757,8 +801,19 @@ export const AuctionHouseView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
+                              const buyoutTotal = (listing.buyoutPrice ?? listing.askingPrice) * listing.quantity;
                               const res = buyMarketListing(listing.id);
-                              notify(res.ok ? `Bought out ${disp.title}!` : res.error ?? 'Failed.', !res.ok);
+                              if (res.ok) {
+                                openDealModal('Auction Buyout Completed', {
+                                  subtitle: `Won ${listing.quantity}× ${disp.title} via instant buyout!`,
+                                  currencySummary: [
+                                    { label: 'Buyout Paid', currencyId: listing.currencyId, amount: buyoutTotal, sign: '-' },
+                                  ],
+                                  details: [`Seller: ${listing.sellerName}`],
+                                });
+                              } else {
+                                openDealModal('Buyout Failed', { subtitle: res.error ?? 'Failed.', isError: true });
+                              }
                             }}
                             className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold"
                           >
@@ -834,10 +889,38 @@ export const AuctionHouseView: React.FC = () => {
                             type="button"
                             onClick={() => {
                               const res = fulfillTradeRequest(tr.id);
-                              notify(
-                                res.ok ? `Trade completed with ${tr.posterName}!` : res.error ?? 'Trade failed.',
-                                !res.ok
-                              );
+                              if (res.ok) {
+                                const curSummary: Array<{ label: string; currencyId: string; amount: number; sign: '+' | '-' }> = [];
+                                if (tr.offeredCurrencyAmount && tr.offeredCurrencyAmount > 0 && tr.offeredCurrencyId) {
+                                  curSummary.push({
+                                    label: 'Currency Received',
+                                    currencyId: tr.offeredCurrencyId,
+                                    amount: tr.offeredCurrencyAmount,
+                                    sign: '+',
+                                  });
+                                }
+                                if (tr.requestedCurrencyAmount && tr.requestedCurrencyAmount > 0 && tr.requestedCurrencyId) {
+                                  curSummary.push({
+                                    label: 'Currency Paid',
+                                    currencyId: tr.requestedCurrencyId,
+                                    amount: tr.requestedCurrencyAmount,
+                                    sign: '-',
+                                  });
+                                }
+                                openDealModal('Trade Deal Completed!', {
+                                  subtitle: `Exchanged assets with ${tr.posterName}.`,
+                                  currencySummary: curSummary,
+                                  details: [
+                                    ...tr.offeredItems.map((it) => `Received: ${formatAssetSpecLabel(it, activeWorld)}`),
+                                    ...tr.requestedItems.map((it) => `Gave: ${formatAssetSpecLabel(it, activeWorld)}`),
+                                  ],
+                                });
+                              } else {
+                                openDealModal('Trade Failed', {
+                                  subtitle: res.error ?? 'Could not complete trade.',
+                                  isError: true,
+                                });
+                              }
                             }}
                             className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold inline-flex items-center gap-1"
                           >
@@ -1457,12 +1540,26 @@ export const AuctionHouseView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    const totalPaid = haggleOffer * haggleListing.quantity;
                     const res = submitHaggleOffer(haggleListing.id, haggleOffer);
                     if (res.accepted) {
                       setHaggleTargetId(null);
-                      notify(`Deal struck! ${res.message}`);
+                      const savings = Math.max(0, haggleListing.askingPrice * haggleListing.quantity - totalPaid);
+                      openDealModal('Haggle Deal Struck!', {
+                        subtitle: res.message,
+                        currencySummary: [
+                          { label: 'Final Agreed Price', currencyId: haggleListing.currencyId, amount: totalPaid, sign: '-' },
+                        ],
+                        details:
+                          savings > 0
+                            ? [`You saved ${savings} ${curName(haggleListing.currencyId)} compared to asking price!`]
+                            : undefined,
+                      });
                     } else if (res.walkedAway) {
-                      notify(res.message, true);
+                      openDealModal('Merchant Walked Away', {
+                        subtitle: res.message,
+                        isError: true,
+                      });
                     }
                   }}
                   className="flex-1 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold"
@@ -1475,6 +1572,81 @@ export const AuctionHouseView: React.FC = () => {
                 Merchant refused further haggling on this item.
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* DEAL & TRANSACTION INFO MODAL */}
+      {dealModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div
+            className={`w-full max-w-md rounded-2xl bg-[#131826] border p-5 space-y-4 shadow-2xl ${
+              dealModal.isError ? 'border-rose-500/50' : 'border-emerald-500/45'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3
+                  className={`text-base font-extrabold ${
+                    dealModal.isError ? 'text-rose-200' : 'text-emerald-200'
+                  }`}
+                >
+                  {dealModal.title}
+                </h3>
+                {dealModal.subtitle && (
+                  <p className="text-xs text-slate-300 mt-1">{dealModal.subtitle}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDealModal(null)}
+                className="p-1 text-slate-400 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {dealModal.currencySummary && dealModal.currencySummary.length > 0 && (
+              <div className="space-y-1.5">
+                {dealModal.currencySummary.map((line, i) => {
+                  const c = curDef(line.currencyId);
+                  return (
+                    <div
+                      key={i}
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                    >
+                      <span className="text-slate-300 font-semibold">{line.label}</span>
+                      <span
+                        className={`font-black inline-flex items-center gap-1.5 ${
+                          line.sign === '+' ? 'text-emerald-300' : 'text-amber-300'
+                        }`}
+                      >
+                        <CurrencyIcon currency={c} size={13} />
+                        {line.sign}
+                        {line.amount} {c?.name ?? 'Coins'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {dealModal.details && dealModal.details.length > 0 && (
+              <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-1.5 max-h-48 overflow-y-auto text-xs">
+                {dealModal.details.map((d, i) => (
+                  <div key={i} className="text-slate-200">
+                    • {d}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setDealModal(null)}
+              className="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold"
+            >
+              Close
+            </button>
           </div>
         </div>
       )}

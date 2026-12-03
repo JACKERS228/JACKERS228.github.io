@@ -227,13 +227,15 @@ export const LineageTreeView: React.FC = () => {
                       backgroundColor: `${rType?.color ?? '#38bdf8'}20`,
                     }}
                   >
-                    <strong style={{ color: rType?.color ?? '#38bdf8' }}>
+                    <strong style={{ color: rType?.labelColor ?? rType?.color ?? '#38bdf8' }}>
                       <TaxonomyBadge
                         icon={rType?.icon}
                         label={rType?.name ?? 'Bond'}
                         iconDisplayMode={rType?.iconDisplayMode}
                         replaceTextWithIcon={rType?.replaceTextWithIcon}
                         color={rType?.color ?? '#38bdf8'}
+                        iconColor={rType?.iconColor}
+                        labelColor={rType?.labelColor}
                         iconSize={11}
                       />:
                     </strong>

@@ -3,8 +3,11 @@ import type {
   AbilityDef,
   AbilityEffect,
   ActiveStatusInstance,
+  BattleCardInstance,
+  BattlePendingChoice,
   BattleRuleset,
   BattleUnit,
+  CardKind,
   CombatLogEntry,
   MatchState,
   PlayerBattleState,
@@ -16,6 +19,66 @@ import type {
   WorldSettings,
 } from '../types';
 import { deepClone, makeId } from '../utils/id';
+
+export interface SourceAttributionMeta {
+  sourceCardName?: string;
+  sourceCardKind?: CardKind | 'token';
+  sourceEquipmentName?: string;
+  hostCardName?: string;
+}
+
+export function pushToGraveyard(
+  player: PlayerBattleState,
+  card: BattleCardInstance,
+  turn: number
+): void {
+  const order = player.graveyard.length + 1;
+  player.graveyard.push({
+    ...card,
+    discardOrder: order,
+    discardedTurn: turn,
+  });
+}
+
+export function createUnitFromCardInstance(
+  card: BattleCardInstance,
+  turn: number,
+  world: WorldData,
+  isActiveSlot: boolean
+): BattleUnit {
+  const hpStatId = findStatIdByRole(world.settings.stats, 'health') ?? 'stat_hp';
+  const maxHp = Math.max(1, card.stats[hpStatId] ?? 10);
+  return {
+    instanceId: card.instanceId,
+    cardKind: card.cardKind === 'pet' ? 'pet' : 'character',
+    entityId: card.entityId,
+    variationId: card.variationId,
+    setId: card.setId,
+    name: card.name,
+    image: card.image,
+    tokenIcon: card.tokenIcon,
+    tokenColor: card.tokenColor,
+    battler2D: card.battler2D,
+    rarityId: card.rarityId,
+    elementId: card.elementId,
+    classId: card.classId,
+    raceId: card.raceId,
+    traitIds: [...card.traitIds],
+    currentHp: maxHp,
+    maxHp,
+    stats: { ...card.stats },
+    baseStats: { ...card.stats },
+    abilities: deepClone(card.abilities),
+    abilityCooldowns: {},
+    attachedEquipment: [],
+    statuses: [],
+    summonedTurn: turn,
+    hasAttackedThisTurn: false,
+    hasUsedAbilityThisTurn: false,
+    isActiveSlot,
+    evolutionStage: card.evolutionStage ?? 1,
+  };
+}
 
 export function findStatIdByRole(statDefs: StatDef[], role: StatBattleRole): string | undefined {
   return statDefs.find((s) => s.battleRole === role)?.id;
@@ -111,7 +174,8 @@ export function appendLog(
   match: MatchState,
   side: 'player' | 'opponent' | 'system',
   text: string,
-  kind: CombatLogEntry['kind'] = 'info'
+  kind: CombatLogEntry['kind'] = 'info',
+  meta?: SourceAttributionMeta
 ): void {
   match.log.push({
     id: makeId('log'),
@@ -119,7 +183,18 @@ export function appendLog(
     side,
     text,
     kind,
+    ...(meta?.sourceCardName ? { sourceCardName: meta.sourceCardName } : {}),
+    ...(meta?.sourceCardKind ? { sourceCardKind: meta.sourceCardKind } : {}),
+    ...(meta?.sourceEquipmentName ? { sourceEquipmentName: meta.sourceEquipmentName } : {}),
+    ...(meta?.hostCardName ? { hostCardName: meta.hostCardName } : {}),
   });
+}
+
+function formatOriginPrefix(sourceUnit: BattleUnit, meta?: SourceAttributionMeta): string {
+  if (meta?.sourceEquipmentName) {
+    return `${meta.sourceEquipmentName} (on ${meta.hostCardName ?? sourceUnit.name})`;
+  }
+  return meta?.sourceCardName ?? sourceUnit.name;
 }
 
 export function applyStatusToUnit(
@@ -312,11 +387,18 @@ function resolveEffect(
   world: WorldData,
   ruleset: BattleRuleset,
   rng: () => number,
-  tokenSpawnDepth = 0
+  tokenSpawnDepth = 0,
+  sourceMeta?: SourceAttributionMeta
 ): void {
   const settings = world.settings;
   const owner = ownerSide === 'player' ? match.player : match.opponent;
   const enemy = ownerSide === 'player' ? match.opponent : match.player;
+  const enemySide: 'player' | 'opponent' = ownerSide === 'player' ? 'opponent' : 'player';
+  const originLabel = formatOriginPrefix(sourceUnit, sourceMeta);
+  const attributionMeta: SourceAttributionMeta = sourceMeta ?? {
+    sourceCardName: sourceUnit.name,
+    sourceCardKind: sourceUnit.cardKind,
+  };
 
   let computedAmount = effect.amount;
   if (effect.scaleByStatId) {
@@ -336,8 +418,9 @@ function resolveEffect(
     appendLog(
       match,
       ownerSide,
-      `${sourceUnit.name}: ${targetPlayer.name} ${delta >= 0 ? 'gained' : 'lost'} ${Math.abs(delta)} ${resDef?.name ?? resId}.`,
-      'resource'
+      `${originLabel}: ${targetPlayer.name} ${delta >= 0 ? 'gained' : 'lost'} ${Math.abs(delta)} ${resDef?.name ?? resId}.`,
+      'resource',
+      attributionMeta
     );
     return;
   }
@@ -354,7 +437,7 @@ function resolveEffect(
       }
     }
     if (drawn > 0) {
-      appendLog(match, ownerSide, `${targetPlayer.name} drew ${drawn} card(s).`, 'info');
+      appendLog(match, ownerSide, `${originLabel}: ${targetPlayer.name} drew ${drawn} card(s).`, 'info', attributionMeta);
     }
     return;
   }
@@ -369,7 +452,7 @@ function resolveEffect(
       const idx = Math.floor(rng() * targetPlayer.hand.length);
       const [removed] = targetPlayer.hand.splice(idx, 1);
       if (removed) {
-        targetPlayer.graveyard.push(removed);
+        pushToGraveyard(targetPlayer, removed, match.turn);
         discardedNames.push(removed.name);
         if (!match.recentEvents) match.recentEvents = [];
         match.recentEvents.push({
@@ -377,6 +460,7 @@ function resolveEffect(
           kind: 'discard',
           side: targetSide,
           cardName: removed.name,
+          sourceCardName: originLabel,
           createdAt: Date.now(),
         });
       }
@@ -385,10 +469,120 @@ function resolveEffect(
       appendLog(
         match,
         ownerSide,
-        `${targetPlayer.name} discarded ${discardedNames.join(', ')}.`,
-        'discard'
+        `${originLabel}: ${targetPlayer.name} discarded ${discardedNames.join(', ')}.`,
+        'discard',
+        attributionMeta
       );
     }
+    return;
+  }
+
+  if (
+    effect.type === 'revive_from_graveyard' ||
+    effect.type === 'search_deck_discard' ||
+    effect.type === 'search_deck_play'
+  ) {
+    const count = Math.max(1, Math.round(computedAmount || 1));
+    const sourceOwner: 'player' | 'opponent' =
+      effect.deckSource === 'self'
+        ? ownerSide
+        : effect.deckSource === 'opponent'
+          ? enemySide
+          : effect.type === 'search_deck_discard'
+            ? (effect.target === 'friendly_player' || effect.target === 'self' ? ownerSide : enemySide)
+            : ownerSide;
+    const sourcePlayer = sourceOwner === 'player' ? match.player : match.opponent;
+    const sourceZone: 'graveyard' | 'deck' = effect.type === 'revive_from_graveyard' ? 'graveyard' : 'deck';
+    const dest = effect.reviveDestination ?? 'board';
+    const playSide = effect.forcePlaySide ?? (sourceOwner === ownerSide ? 'caster' : 'owner');
+
+    let candidates: BattleCardInstance[] = [];
+    if (sourceZone === 'graveyard') {
+      candidates =
+        dest === 'board'
+          ? sourcePlayer.graveyard.filter((c) => c.cardKind !== 'equipment')
+          : [...sourcePlayer.graveyard];
+    } else if (effect.type === 'search_deck_play') {
+      candidates = sourcePlayer.deck.filter((c) => c.cardKind !== 'equipment');
+    } else {
+      candidates = [...sourcePlayer.deck];
+    }
+
+    if (candidates.length === 0) {
+      appendLog(
+        match,
+        ownerSide,
+        `${originLabel}: No eligible cards found in ${sourcePlayer.name}'s ${sourceZone}.`,
+        'info',
+        attributionMeta
+      );
+      return;
+    }
+
+    const pickCount = Math.min(count, candidates.length);
+    // Human-controlled action -> prompt with full-card selection modal
+    const isHumanActor = match.mode === 'hotseat' || ownerSide === 'player';
+    if (isHumanActor && !match.pendingChoice) {
+      const choice: BattlePendingChoice = {
+        id: makeId('choice'),
+        side: ownerSide,
+        kind: effect.type,
+        sourceZone,
+        sourceOwner,
+        sourceCardName: attributionMeta.sourceCardName ?? sourceUnit.name,
+        sourceEquipmentName: attributionMeta.sourceEquipmentName,
+        hostCardName: attributionMeta.hostCardName,
+        abilityName: effect.type.replace(/_/g, ' '),
+        prompt:
+          effect.type === 'revive_from_graveyard'
+            ? `Choose ${pickCount} card(s) from ${sourcePlayer.name}'s graveyard to revive (${dest}):`
+            : effect.type === 'search_deck_discard'
+              ? `Choose ${pickCount} card(s) from ${sourcePlayer.name}'s deck to discard:`
+              : `Choose ${pickCount} card(s) from ${sourcePlayer.name}'s deck to play:`,
+        minSelect: 1,
+        maxSelect: pickCount,
+        reviveDestination: dest,
+        forcePlaySide: playSide,
+        candidates: deepClone(candidates),
+      };
+      match.pendingChoice = choice;
+      return;
+    }
+
+    // AI auto-selection (most recently discarded or highest total stats)
+    const ranked =
+      sourceZone === 'graveyard'
+        ? [...candidates].reverse()
+        : [...candidates].sort((a, b) => {
+            const sa = Object.values(a.stats).reduce((s, v) => s + v, 0);
+            const sb = Object.values(b.stats).reduce((s, v) => s + v, 0);
+            return sb - sa;
+          });
+    const chosenIds = ranked.slice(0, pickCount).map((c) => c.instanceId);
+    executeChoiceAction(
+      match,
+      {
+        id: makeId('auto'),
+        side: ownerSide,
+        kind: effect.type,
+        sourceZone,
+        sourceOwner,
+        sourceCardName: attributionMeta.sourceCardName ?? sourceUnit.name,
+        sourceEquipmentName: attributionMeta.sourceEquipmentName,
+        hostCardName: attributionMeta.hostCardName,
+        abilityName: effect.type.replace(/_/g, ' '),
+        prompt: '',
+        minSelect: 1,
+        maxSelect: pickCount,
+        reviveDestination: dest,
+        forcePlaySide: playSide,
+        candidates,
+      },
+      chosenIds,
+      ruleset,
+      world,
+      rng
+    );
     return;
   }
 
@@ -451,8 +645,9 @@ function resolveEffect(
     appendLog(
       match,
       ownerSide,
-      `${sourceUnit.name} summoned ${token.name}${statNotes ? ` (${statNotes})` : ''}.`,
-      'summon'
+      `${originLabel} summoned ${token.name}${statNotes ? ` (${statNotes})` : ''}.`,
+      'summon',
+      attributionMeta
     );
 
     if (tokenSpawnDepth < 2 && token.abilities.length > 0) {
@@ -466,11 +661,11 @@ function resolveEffect(
     const p = effect.target === 'enemy_player' ? enemy : owner;
     if (effect.type === 'damage') {
       p.hp = Math.max(0, p.hp - computedAmount);
-      appendLog(match, ownerSide, `${sourceUnit.name} dealt ${computedAmount} damage to ${p.name}.`, 'damage');
+      appendLog(match, ownerSide, `${originLabel} dealt ${computedAmount} damage to ${p.name}.`, 'damage', attributionMeta);
     } else if (effect.type === 'heal') {
       const gained = Math.min(p.maxHp - p.hp, computedAmount);
       p.hp += gained;
-      appendLog(match, ownerSide, `${sourceUnit.name} healed ${p.name} for ${gained} HP.`, 'heal');
+      appendLog(match, ownerSide, `${originLabel} healed ${p.name} for ${gained} HP.`, 'heal', attributionMeta);
     }
     return;
   }
@@ -509,16 +704,20 @@ function resolveEffect(
   }
 
   for (const t of targets) {
+    const isFriendlyTarget = owner.board.some((u) => u.instanceId === t.instanceId);
     switch (effect.type) {
       case 'damage': {
         const dealt = applyDamageToUnit(t, computedAmount, settings, match, false);
-        appendLog(match, ownerSide, `${sourceUnit.name}'s ability dealt ${dealt} damage to ${t.name}.`, 'damage');
+        if (isFriendlyTarget && t.currentHp <= 0) {
+          t.selfDestroyed = true;
+        }
+        appendLog(match, ownerSide, `${originLabel} dealt ${dealt} damage to ${t.name}.`, 'damage', attributionMeta);
         break;
       }
       case 'heal': {
         const healed = Math.min(t.maxHp - t.currentHp, Math.max(0, computedAmount));
         t.currentHp += healed;
-        appendLog(match, ownerSide, `${sourceUnit.name} healed ${t.name} for ${healed} HP.`, 'heal');
+        appendLog(match, ownerSide, `${originLabel} healed ${t.name} for ${healed} HP.`, 'heal', attributionMeta);
         break;
       }
       case 'buff_stat':
@@ -536,8 +735,9 @@ function resolveEffect(
         appendLog(
           match,
           ownerSide,
-          `${t.name} ${sign > 0 ? '+' : '-'}${computedAmount} ${statLabel}.`,
-          'info'
+          `${originLabel}: ${t.name} ${sign > 0 ? '+' : '-'}${computedAmount} ${statLabel}.`,
+          'info',
+          attributionMeta
         );
         break;
       }
@@ -548,8 +748,19 @@ function resolveEffect(
         break;
       }
       case 'destroy': {
+        if (isFriendlyTarget) {
+          t.selfDestroyed = true;
+        }
         t.currentHp = 0;
-        appendLog(match, ownerSide, `${sourceUnit.name} destroyed ${t.name}!`, 'ko');
+        appendLog(
+          match,
+          ownerSide,
+          t.selfDestroyed
+            ? `${originLabel}: ${t.name} sacrificed itself!`
+            : `${originLabel} destroyed ${t.name}!`,
+          'ko',
+          attributionMeta
+        );
         break;
       }
       case 'trigger_evolve': {
@@ -570,10 +781,149 @@ function resolveEffect(
           t.maxHp = Math.max(1, nextForm.stats[hpId] ?? t.maxHp);
           t.currentHp = Math.min(t.maxHp, t.currentHp + Math.max(0, t.maxHp - oldMax));
           t.abilities = [...nextForm.abilities];
-          appendLog(match, ownerSide, `${t.name} evolved mid-battle!`, 'evolve');
+          appendLog(match, ownerSide, `${originLabel}: ${t.name} evolved mid-battle!`, 'evolve', attributionMeta);
         }
         break;
       }
+    }
+  }
+}
+
+export function executeChoiceAction(
+  match: MatchState,
+  choice: BattlePendingChoice,
+  selectedInstanceIds: string[],
+  ruleset: BattleRuleset,
+  world: WorldData,
+  rng: () => number = Math.random
+): void {
+  const sourcePlayer = choice.sourceOwner === 'player' ? match.player : match.opponent;
+  const casterPlayer = choice.side === 'player' ? match.player : match.opponent;
+  const meta: SourceAttributionMeta = {
+    sourceCardName: choice.sourceCardName,
+    sourceEquipmentName: choice.sourceEquipmentName,
+    hostCardName: choice.hostCardName,
+  };
+  const originLabel = choice.sourceEquipmentName
+    ? `${choice.sourceEquipmentName} (on ${choice.hostCardName ?? choice.sourceCardName})`
+    : choice.sourceCardName;
+  const selectedSet = new Set(selectedInstanceIds.slice(0, choice.maxSelect));
+
+  if (choice.kind === 'revive_from_graveyard') {
+    const dest = choice.reviveDestination ?? 'board';
+    const picked = sourcePlayer.graveyard.filter((c) => selectedSet.has(c.instanceId));
+    sourcePlayer.graveyard = sourcePlayer.graveyard.filter((c) => !selectedSet.has(c.instanceId));
+    // Re-index discardOrder sequentially after extraction
+    sourcePlayer.graveyard.forEach((c, idx) => {
+      c.discardOrder = idx + 1;
+    });
+
+    for (const card of picked) {
+      if (dest === 'hand') {
+        if (casterPlayer.hand.length < ruleset.maxHandSize) {
+          const cleanCard = { ...card, discardOrder: undefined, discardedTurn: undefined };
+          casterPlayer.hand.push(cleanCard);
+          appendLog(
+            match,
+            choice.side,
+            `${originLabel} returned ${card.name} from graveyard to ${casterPlayer.name}'s hand.`,
+            'info',
+            meta
+          );
+        }
+      } else {
+        if (card.cardKind === 'equipment' || casterPlayer.board.length >= ruleset.maxBoardUnits) continue;
+        const unit = createUnitFromCardInstance(
+          card,
+          match.turn,
+          world,
+          !casterPlayer.board.some((u) => u.isActiveSlot)
+        );
+        casterPlayer.board.push(unit);
+        if (!match.recentEvents) match.recentEvents = [];
+        match.recentEvents.push({
+          id: makeId('ev'),
+          kind: 'revive',
+          side: choice.side,
+          unitId: unit.instanceId,
+          cardName: unit.name,
+          sourceCardName: originLabel,
+          createdAt: Date.now(),
+        });
+        appendLog(
+          match,
+          choice.side,
+          `${originLabel} revived ${unit.name} onto ${casterPlayer.name}'s board!`,
+          'summon',
+          meta
+        );
+        triggerUnitAbilities('on_play', unit, choice.side, undefined, match, world, ruleset, rng);
+      }
+    }
+    return;
+  }
+
+  if (choice.kind === 'search_deck_discard') {
+    const picked = sourcePlayer.deck.filter((c) => selectedSet.has(c.instanceId));
+    sourcePlayer.deck = sourcePlayer.deck.filter((c) => !selectedSet.has(c.instanceId));
+    for (const card of picked) {
+      pushToGraveyard(sourcePlayer, card, match.turn);
+      if (!match.recentEvents) match.recentEvents = [];
+      match.recentEvents.push({
+        id: makeId('ev'),
+        kind: 'discard',
+        side: choice.sourceOwner,
+        cardName: card.name,
+        sourceCardName: originLabel,
+        createdAt: Date.now(),
+      });
+      appendLog(
+        match,
+        choice.side,
+        `${originLabel} discarded ${card.name} from ${sourcePlayer.name}'s deck.`,
+        'discard',
+        meta
+      );
+    }
+    return;
+  }
+
+  if (choice.kind === 'search_deck_play') {
+    const targetSide: 'player' | 'opponent' =
+      choice.forcePlaySide === 'caster' ? choice.side : choice.sourceOwner;
+    const targetPlayer = targetSide === 'player' ? match.player : match.opponent;
+    const picked = sourcePlayer.deck.filter((c) => selectedSet.has(c.instanceId));
+    sourcePlayer.deck = sourcePlayer.deck.filter((c) => !selectedSet.has(c.instanceId));
+    for (const card of picked) {
+      if (card.cardKind === 'equipment' || targetPlayer.board.length >= ruleset.maxBoardUnits) {
+        pushToGraveyard(sourcePlayer, card, match.turn);
+        continue;
+      }
+      const unit = createUnitFromCardInstance(
+        card,
+        match.turn,
+        world,
+        !targetPlayer.board.some((u) => u.isActiveSlot)
+      );
+      targetPlayer.board.push(unit);
+      if (!match.recentEvents) match.recentEvents = [];
+      match.recentEvents.push({
+        id: makeId('ev'),
+        kind: targetSide === 'opponent' ? 'opponent_play' : 'player_play',
+        side: targetSide,
+        unitId: unit.instanceId,
+        cardName: unit.name,
+        sourceCardName: originLabel,
+        createdAt: Date.now(),
+      });
+      appendLog(
+        match,
+        choice.side,
+        `${originLabel} forcibly played ${unit.name} from ${sourcePlayer.name}'s deck onto ${targetPlayer.name}'s board!`,
+        'summon',
+        meta
+      );
+      triggerUnitAbilities('on_play', unit, targetSide, undefined, match, world, ruleset, rng);
     }
   }
 }
@@ -624,23 +974,43 @@ export function triggerUnitAbilities(
   world: WorldData,
   ruleset: BattleRuleset,
   rng: () => number = Math.random,
-  tokenSpawnDepth = 0
+  tokenSpawnDepth = 0,
+  overrideMeta?: SourceAttributionMeta
 ): void {
   if (!world.settings.featureToggles.abilities) return;
   const owner = ownerSide === 'player' ? match.player : match.opponent;
 
-  const allAbilities: AbilityDef[] = [
-    ...sourceUnit.abilities,
-    ...sourceUnit.attachedEquipment.flatMap((eq) => eq.abilities),
+  const entries: Array<{ ab: AbilityDef; meta: SourceAttributionMeta }> = [
+    ...sourceUnit.abilities.map((ab) => ({
+      ab,
+      meta: overrideMeta ?? {
+        sourceCardName: sourceUnit.name,
+        sourceCardKind: sourceUnit.cardKind,
+      },
+    })),
+    ...sourceUnit.attachedEquipment.flatMap((eq) =>
+      eq.abilities.map((ab) => ({
+        ab,
+        meta: {
+          sourceCardName: eq.name,
+          sourceCardKind: 'equipment' as const,
+          sourceEquipmentName: eq.name,
+          hostCardName: sourceUnit.name,
+        },
+      }))
+    ),
   ];
 
-  for (const ab of allAbilities) {
+  for (const { ab, meta } of entries) {
     if (ab.trigger !== trigger) continue;
     if (!evaluateCondition(ab.condition, sourceUnit, owner, match)) continue;
-    appendLog(match, ownerSide, `${sourceUnit.name} triggered [${ab.name}]!`, 'ability');
+    const prefix = meta.sourceEquipmentName
+      ? `${meta.sourceEquipmentName} (on ${meta.hostCardName ?? sourceUnit.name})`
+      : meta.sourceCardName ?? sourceUnit.name;
+    appendLog(match, ownerSide, `${prefix} triggered [${ab.name}]!`, 'ability', meta);
     recordAbilityVisualFx(ab, sourceUnit, ownerSide, chosenTargetId, match, world);
     for (const eff of ab.effects) {
-      resolveEffect(eff, sourceUnit, ownerSide, chosenTargetId, match, world, ruleset, rng, tokenSpawnDepth);
+      resolveEffect(eff, sourceUnit, ownerSide, chosenTargetId, match, world, ruleset, rng, tokenSpawnDepth, meta);
     }
   }
 }
@@ -653,7 +1023,8 @@ export function activateSpecificAbility(
   match: MatchState,
   world: WorldData,
   ruleset: BattleRuleset,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  sourceMeta?: SourceAttributionMeta
 ): { ok: boolean; error?: string } {
   if (!world.settings.featureToggles.abilities) {
     return { ok: false, error: 'Abilities are disabled in World Settings.' };
@@ -695,10 +1066,18 @@ export function activateSpecificAbility(
     sourceUnit.abilityCooldowns[ability.id] = ability.cooldownTurns;
   }
 
-  appendLog(match, ownerSide, `${sourceUnit.name} activated [${ability.name}]!`, 'ability');
+  const meta: SourceAttributionMeta = sourceMeta ?? {
+    sourceCardName: sourceUnit.name,
+    sourceCardKind: sourceUnit.cardKind,
+  };
+  const prefix = meta.sourceEquipmentName
+    ? `${meta.sourceEquipmentName} (on ${meta.hostCardName ?? sourceUnit.name})`
+    : meta.sourceCardName ?? sourceUnit.name;
+
+  appendLog(match, ownerSide, `${prefix} activated [${ability.name}]!`, 'ability', meta);
   recordAbilityVisualFx(ability, sourceUnit, ownerSide, chosenTargetId, match, world);
   for (const eff of ability.effects) {
-    resolveEffect(eff, sourceUnit, ownerSide, chosenTargetId, match, world, ruleset, rng);
+    resolveEffect(eff, sourceUnit, ownerSide, chosenTargetId, match, world, ruleset, rng, 0, meta);
   }
 
   return { ok: true };

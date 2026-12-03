@@ -19,6 +19,8 @@ interface TaxonomyBadgeProps {
   replaceTextWithIcon?: boolean;
   defaultMode?: IconDisplayMode;
   color?: string;
+  iconColor?: string;
+  labelColor?: string;
   iconSize?: number;
   className?: string;
   style?: React.CSSProperties;
@@ -33,6 +35,8 @@ export const TaxonomyBadge: React.FC<TaxonomyBadgeProps> = ({
   replaceTextWithIcon = false,
   defaultMode = 'both',
   color,
+  iconColor,
+  labelColor,
   iconSize = 10,
   className = '',
   style,
@@ -42,6 +46,8 @@ export const TaxonomyBadge: React.FC<TaxonomyBadgeProps> = ({
   const mode = resolveIconDisplayMode(iconDisplayMode, replaceTextWithIcon, defaultMode);
   const showIcon = Boolean(icon) && mode !== 'label_only';
   const showLabel = mode !== 'icon_only' || !icon;
+  const resolvedIconColor = iconColor ?? color;
+  const resolvedLabelColor = labelColor ?? color;
 
   return (
     <span
@@ -51,8 +57,10 @@ export const TaxonomyBadge: React.FC<TaxonomyBadgeProps> = ({
       className={`inline-flex items-center gap-1 ${className}`}
       style={style}
     >
-      {showIcon && icon && <IconDisplay icon={icon} size={iconSize} color={color} />}
-      {showLabel && <span>{label}</span>}
+      {showIcon && icon && <IconDisplay icon={icon} size={iconSize} color={resolvedIconColor} />}
+      {showLabel && (
+        <span style={resolvedLabelColor ? { color: resolvedLabelColor } : undefined}>{label}</span>
+      )}
       {suffix}
     </span>
   );

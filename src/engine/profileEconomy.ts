@@ -1,12 +1,32 @@
 import { createBlankWorld } from '../data/defaultWorld';
+import { createDefaultCareerStats, normalizeCareerStats } from '../data/normalizeWorld';
 import type {
   BattleVictoryRewards,
   CardKind,
   ImageRef,
+  PlayerCareerStats,
   PlayerProfile,
   WorldData,
 } from '../types';
 import { deepClone, makeId } from '../utils/id';
+
+export function addProfileCurrencySpent(
+  careerStats: PlayerCareerStats | undefined,
+  currencyId: string,
+  amount: number,
+  pullHistoryCount = 0
+): PlayerCareerStats {
+  const base = normalizeCareerStats(careerStats, pullHistoryCount);
+  if (amount <= 0) return base;
+  return {
+    ...base,
+    currencySpentById: {
+      ...base.currencySpentById,
+      [currencyId]: (base.currencySpentById[currencyId] ?? 0) + amount,
+    },
+    totalCurrencySpent: base.totalCurrencySpent + amount,
+  };
+}
 
 export function getActiveProfile(world: WorldData): PlayerProfile {
   return (
@@ -106,6 +126,7 @@ export function applyCreateProfile(
     binders: [freshBinder],
     decks: [],
     pullHistory: [],
+    careerStats: createDefaultCareerStats(0),
     unlockedChampionSlots: 1,
     championCharacterIds: [],
     ecosystem: baseEco,
@@ -147,12 +168,15 @@ export function applyBuyBoosterPack(
   const nextProfiles = world.profiles.map((p) => {
     if (p.id !== active.id) return p;
     const nextCurrencies = { ...p.currencies };
+    let nextCareer = normalizeCareerStats(p.careerStats, p.pullHistory.length);
     if (!world.settings.featureToggles.sandboxFreeMode && totalCost > 0) {
       nextCurrencies[currencyId] = Math.max(0, (nextCurrencies[currencyId] ?? 0) - totalCost);
+      nextCareer = addProfileCurrencySpent(nextCareer, currencyId, totalCost, p.pullHistory.length);
     }
     return {
       ...p,
       currencies: nextCurrencies,
+      careerStats: nextCareer,
       packInventory: {
         ...p.packInventory,
         [packId]: (p.packInventory[packId] ?? 0) + Math.max(1, quantity),
@@ -222,15 +246,18 @@ export function applyUnlockChampionSlot(
   const nextProfiles = world.profiles.map((p) => {
     if (p.id !== active.id) return p;
     const nextCurrencies = { ...p.currencies };
+    let nextCareer = normalizeCareerStats(p.careerStats, p.pullHistory.length);
     if (!world.settings.featureToggles.sandboxFreeMode && costCfg.amount > 0) {
       nextCurrencies[costCfg.currencyId] = Math.max(
         0,
         (nextCurrencies[costCfg.currencyId] ?? 0) - costCfg.amount
       );
+      nextCareer = addProfileCurrencySpent(nextCareer, costCfg.currencyId, costCfg.amount, p.pullHistory.length);
     }
     return {
       ...p,
       currencies: nextCurrencies,
+      careerStats: nextCareer,
       unlockedChampionSlots: Math.min(3, p.unlockedChampionSlots + 1),
     };
   });
@@ -441,12 +468,15 @@ export function applyBuyBoxSet(
   const nextProfiles = world.profiles.map((p) => {
     if (p.id !== active.id) return p;
     const nextCurrencies = { ...p.currencies };
+    let nextCareer = normalizeCareerStats(p.careerStats, p.pullHistory.length);
     if (!world.settings.featureToggles.sandboxFreeMode && totalCost > 0) {
       nextCurrencies[currencyId] = Math.max(0, (nextCurrencies[currencyId] ?? 0) - totalCost);
+      nextCareer = addProfileCurrencySpent(nextCareer, currencyId, totalCost, p.pullHistory.length);
     }
     return {
       ...p,
       currencies: nextCurrencies,
+      careerStats: nextCareer,
       boxInventory: {
         ...p.boxInventory,
         [boxId]: (p.boxInventory[boxId] ?? 0) + Math.max(1, quantity),
@@ -512,11 +542,16 @@ export function applyOpenBoxSet(
     for (const ip of packsAdded) {
       nextPackInv[ip.packId] = (nextPackInv[ip.packId] ?? 0) + ip.quantity;
     }
+    const career = normalizeCareerStats(p.careerStats, p.pullHistory.length);
     return {
       ...p,
       collection: nextCollection,
       boxInventory: nextBoxInv,
       packInventory: nextPackInv,
+      careerStats: {
+        ...career,
+        boxesOpened: career.boxesOpened + 1,
+      },
     };
   });
 

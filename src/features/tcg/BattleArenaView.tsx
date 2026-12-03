@@ -3,7 +3,9 @@ import {
   ArrowLeftRight,
   ArrowUpCircle,
   Box,
+  Check,
   Coins,
+  Eye,
   Flame,
   Gift,
   Heart,
@@ -18,6 +20,7 @@ import {
   Trash2,
   Trophy,
   UserPlus,
+  X,
   Zap,
 } from 'lucide-react';
 import { CardBackRenderer } from '../../components/cards/CardBackRenderer';
@@ -29,7 +32,7 @@ import { AbilityFxOverlay } from '../../components/combat/AbilityFxOverlay';
 import { BattlerSpriteDisplay } from '../../components/combat/BattlerSpriteDisplay';
 import { ArtworkDisplay, IconDisplay } from '../../components/media/MediaDisplay';
 import { getUnitEffectiveStat } from '../../engine/abilityEngine';
-import { runFullAITurn } from '../../engine/battleAI';
+import { performAITurnStep } from '../../engine/battleAI';
 import {
   attackTarget,
   canUnitAttack,
@@ -38,6 +41,7 @@ import {
   hasAnyAvailableAction,
   isUnitTapped,
   playCardFromHand,
+  resolvePendingChoice,
   swapActiveUnit,
   useActivatedAbility,
 } from '../../engine/battleEngine';
@@ -64,44 +68,66 @@ interface VictoryRewardItem {
 }
 
 export const BattleArenaView: React.FC = () => {
-  const { activeWorld, createProfile, grantBattleRewardsToProfile } = useGameStore();
+  const { activeWorld, createProfile, grantBattleRewardsToProfile, recordMatchResult } = useGameStore();
   const [p1ProfileId, setP1ProfileId] = useState('');
   const [p2ProfileId, setP2ProfileId] = useState('');
   const [playerDeckId, setPlayerDeckId] = useState('');
   const [opponentDeckId, setOpponentDeckId] = useState('auto_roster');
   const [rulesetId, setRulesetId] = useState('');
   const [mode, setMode] = useState<'ai' | 'hotseat'>('ai');
+  const [selectedPartyKeys, setSelectedPartyKeys] = useState<string[]>([]);
 
   const [match, setMatch] = useState<MatchState | null>(null);
   const [activeMatchP1ProfileId, setActiveMatchP1ProfileId] = useState('');
   const [activeMatchP2ProfileId, setActiveMatchP2ProfileId] = useState('');
   const [victoryRewardItems, setVictoryRewardItems] = useState<VictoryRewardItem[]>([]);
+  const [showVictoryModal, setShowVictoryModal] = useState(false);
   const rewardClaimedRef = useRef(false);
+  const resultRecordedRef = useRef(false);
 
   const [selectedHandCard, setSelectedHandCard] = useState<BattleCardInstance | null>(null);
   const [selectedAttackerId, setSelectedAttackerId] = useState<string | null>(null);
   const [pendingAbility, setPendingAbility] = useState<{ unitId: string; abilityId: string } | null>(null);
-  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<Array<{ id: string; text: string }>>([]);
   const [activeFx, setActiveFx] = useState<BattleVisualFxEvent | null>(null);
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
   const [dropZoneHover, setDropZoneHover] = useState<string | null>(null);
   const [autoEndTurn, setAutoEndTurn] = useState(true);
   const [enteringUnitIds, setEnteringUnitIds] = useState<string[]>([]);
+  const [playerEnteringUnitIds, setPlayerEnteringUnitIds] = useState<string[]>([]);
+  const [attackingUnitIds, setAttackingUnitIds] = useState<Array<{ unitId: string; side: 'player' | 'opponent' }>>([]);
   const [discardToasts, setDiscardToasts] = useState<BattleActionAnimEvent[]>([]);
+  const [viewingGraveyardSide, setViewingGraveyardSide] = useState<'player' | 'opponent' | null>(null);
+  const [pendingSelectedIds, setPendingSelectedIds] = useState<string[]>([]);
+  const [inspectedEquipCard, setInspectedEquipCard] = useState<BattleCardInstance | null>(null);
 
   useEffect(() => {
     const events = match?.recentEvents ?? [];
     if (events.length === 0) return;
 
-    const playedIds = events
-      .filter((ev) => ev.kind === 'opponent_play' && ev.unitId)
+    const oppPlayedIds = events
+      .filter((ev) => (ev.kind === 'opponent_play' || (ev.kind === 'revive' && ev.side === 'opponent')) && ev.unitId)
       .map((ev) => ev.unitId!);
+    const plPlayedIds = events
+      .filter((ev) => (ev.kind === 'player_play' || (ev.kind === 'revive' && ev.side === 'player')) && ev.unitId)
+      .map((ev) => ev.unitId!);
+    const attacks = events
+      .filter((ev) => ev.kind === 'attack' && ev.unitId)
+      .map((ev) => ({ unitId: ev.unitId!, side: ev.side }));
     const discards = events.filter((ev) => ev.kind === 'discard');
 
     const timers: ReturnType<typeof setTimeout>[] = [];
-    if (playedIds.length > 0) {
-      setEnteringUnitIds(playedIds);
-      timers.push(setTimeout(() => setEnteringUnitIds([]), 850));
+    if (oppPlayedIds.length > 0) {
+      setEnteringUnitIds(oppPlayedIds);
+      timers.push(setTimeout(() => setEnteringUnitIds([]), 700));
+    }
+    if (plPlayedIds.length > 0) {
+      setPlayerEnteringUnitIds(plPlayedIds);
+      timers.push(setTimeout(() => setPlayerEnteringUnitIds([]), 650));
+    }
+    if (attacks.length > 0) {
+      setAttackingUnitIds(attacks);
+      timers.push(setTimeout(() => setAttackingUnitIds([]), 560));
     }
     if (discards.length > 0) {
       setDiscardToasts(discards);
@@ -113,8 +139,30 @@ export const BattleArenaView: React.FC = () => {
     };
   }, [match?.recentEvents]);
 
+  // Reset pending choice selections whenever a new choice appears
   useEffect(() => {
-    if (!match || !activeWorld || match.winner || !autoEndTurn || pendingAbility) return;
+    setPendingSelectedIds([]);
+  }, [match?.pendingChoice?.id]);
+
+  // Paced step-by-step AI Opponent Turn (one action at a time with visual delay)
+  useEffect(() => {
+    if (!match || !activeWorld || match.winner || match.mode !== 'ai' || match.activeSide !== 'opponent') return;
+    if (match.pendingChoice) return;
+    const activeRule =
+      activeWorld.tcg.rulesets.find((r) => r.id === match.rulesetId) ??
+      activeWorld.tcg.rulesets[0];
+    if (!activeRule) return;
+
+    const timer = setTimeout(() => {
+      const stepRes = performAITurnStep(match, 'opponent', activeRule, activeWorld);
+      setMatch(stepRes.match);
+    }, 820);
+
+    return () => clearTimeout(timer);
+  }, [match, activeWorld]);
+
+  useEffect(() => {
+    if (!match || !activeWorld || match.winner || !autoEndTurn || pendingAbility || match.pendingChoice) return;
     const isControllableTurn = match.mode === 'hotseat' || match.activeSide === 'player';
     if (!isControllableTurn) return;
     const activeRule =
@@ -123,18 +171,16 @@ export const BattleArenaView: React.FC = () => {
     if (!activeRule) return;
     if (hasAnyAvailableAction(match, match.activeSide, activeRule, activeWorld)) return;
 
-    setBannerMsg('No playable cards or valid actions remaining — ending turn...');
+    const endToastId = makeId('toast');
+    setToasts((prev) => [...prev.slice(-2), { id: endToastId, text: 'No actions remaining — ending turn...' }]);
     const timer = setTimeout(() => {
       setSelectedHandCard(null);
       setSelectedAttackerId(null);
       setPendingAbility(null);
       setDraggingCardId(null);
       setDropZoneHover(null);
-      setBannerMsg(null);
-      let next = endTurn(match, activeRule, activeWorld);
-      if (match.mode === 'ai' && next.activeSide === 'opponent' && !next.winner) {
-        next = runFullAITurn(next, 'opponent', activeRule, activeWorld);
-      }
+      setToasts((prev) => prev.filter((t) => t.id !== endToastId));
+      const next = endTurn(match, activeRule, activeWorld);
       setMatch(next);
     }, 850);
 
@@ -181,6 +227,22 @@ export const BattleArenaView: React.FC = () => {
 
   useEffect(() => {
     if (!match || !activeWorld) return;
+    if (match.winner && !resultRecordedRef.current) {
+      resultRecordedRef.current = true;
+      const rule =
+        activeWorld.tcg.rulesets.find((r) => r.id === match.rulesetId) ??
+        activeWorld.tcg.rulesets[0];
+      if (rule && activeMatchP1ProfileId) {
+        recordMatchResult(
+          activeMatchP1ProfileId,
+          rule.boardMode,
+          match.mode,
+          match.winner === 'player'
+        );
+      }
+      setShowVictoryModal(true);
+    }
+
     if ((match.winner === 'player' || match.winner === 'opponent') && !rewardClaimedRef.current) {
       rewardClaimedRef.current = true;
       const rule =
@@ -229,6 +291,7 @@ export const BattleArenaView: React.FC = () => {
     activeMatchP1ProfileId,
     activeMatchP2ProfileId,
     grantBattleRewardsToProfile,
+    recordMatchResult,
   ]);
 
   if (!activeWorld || !p1Profile || !p2Profile) return null;
@@ -236,8 +299,11 @@ export const BattleArenaView: React.FC = () => {
   const ruleset = tcg.rulesets.find((r) => r.id === (match?.rulesetId ?? rulesetId)) ?? tcg.rulesets[0];
 
   const notify = (msg: string) => {
-    setBannerMsg(msg);
-    setTimeout(() => setBannerMsg(null), 2600);
+    const id = makeId('toast');
+    setToasts((prev) => [...prev.slice(-2), { id, text: msg }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3000);
   };
 
   const buildRosterFallbackDeck = (label = 'Challenger Deck'): DeckDef => ({
@@ -273,12 +339,23 @@ export const BattleArenaView: React.FC = () => {
     const activeRule = tcg.rulesets.find((r) => r.id === rulesetId) ?? tcg.rulesets[0];
     if (!activeRule) return;
 
-    const created = createMatch(pDeck, oDeck, activeRule, activeWorld, mode);
+    const chosenEntityIds =
+      activeRule.boardMode === 'party_rpg' && selectedPartyKeys.length > 0
+        ? selectedPartyKeys.map((k) => k.split(':')[1]).filter(Boolean)
+        : undefined;
+
+    const created = createMatch(pDeck, oDeck, activeRule, activeWorld, mode, Math.random, {
+      playerStartingIds: chosenEntityIds,
+    });
     created.player.name = p1Profile.name;
     created.opponent.name = mode === 'hotseat' ? p2Profile.name : 'AI Challenger';
 
     rewardClaimedRef.current = false;
+    resultRecordedRef.current = false;
     setVictoryRewardItems([]);
+    setShowVictoryModal(false);
+    setToasts([]);
+    setViewingGraveyardSide(null);
     setActiveMatchP1ProfileId(p1Profile.id);
     setActiveMatchP2ProfileId(p2Profile.id);
     setMatch(created);
@@ -290,6 +367,27 @@ export const BattleArenaView: React.FC = () => {
   // Pre-match Lobby
   if (!match) {
     const availableP2Decks = mode === 'hotseat' ? p2Profile.decks : tcg.decks;
+    const activeLobbyDeck =
+      p1Profile.decks.find((d) => d.id === playerDeckId) ??
+      buildRosterFallbackDeck(`${p1Profile.name}'s Deck`);
+    const partyCandidates = activeLobbyDeck.cards.flatMap((ref) => {
+      if (ref.cardKind === 'equipment') return [];
+      const entity =
+        ref.cardKind === 'character'
+          ? studio.cards.find((c) => c.id === ref.entityId)
+          : studio.pets.find((p) => p.id === ref.entityId && p.usableAsTcgCard);
+      if (!entity) return [];
+      return Array.from({ length: ref.count }, (_, copyIdx) => ({
+        key: `${ref.cardKind}:${ref.entityId}:${copyIdx}`,
+        cardKind: ref.cardKind,
+        entity,
+        variationId: ref.variationId,
+      }));
+    });
+    const partyLimit = Math.max(
+      1,
+      Math.min(ruleset?.maxBoardUnits ?? 5, ruleset?.partyStartingSize ?? 3)
+    );
     return (
       <div className="max-w-3xl mx-auto space-y-6">
         <div>
@@ -443,6 +541,65 @@ export const BattleArenaView: React.FC = () => {
             </div>
           )}
 
+          {ruleset?.boardMode === 'party_rpg' && (
+            <div className="rounded-xl bg-emerald-950/20 border border-emerald-500/35 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-emerald-300">
+                    Choose Starting Party ({selectedPartyKeys.length} / {partyLimit} selected)
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Click Characters or Companions from your deck to deploy onto the starting field (defaults to top {partyLimit} if empty).
+                  </div>
+                </div>
+                {selectedPartyKeys.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPartyKeys([])}
+                    className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-300 hover:text-white"
+                  >
+                    Clear Selection
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-3 max-h-80 overflow-y-auto pt-1 pr-1">
+                {partyCandidates.map((cand) => {
+                  const selIndex = selectedPartyKeys.indexOf(cand.key);
+                  const isSel = selIndex >= 0;
+                  return (
+                    <div key={cand.key} className="relative">
+                      <CardRenderer
+                        world={activeWorld}
+                        kind={cand.cardKind}
+                        entity={cand.entity}
+                        variationId={cand.variationId}
+                        size="sm"
+                        disable3D
+                        selected={isSel}
+                        onClick={() => {
+                          setSelectedPartyKeys((prev) => {
+                            if (prev.includes(cand.key)) {
+                              return prev.filter((k) => k !== cand.key);
+                            }
+                            if (prev.length >= partyLimit) {
+                              return [...prev.slice(1), cand.key];
+                            }
+                            return [...prev, cand.key];
+                          });
+                        }}
+                      />
+                      {isSel && (
+                        <span className="absolute -top-2 -left-2 px-2 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-black shadow z-30 inline-flex items-center gap-1">
+                          <Check size={10} /> Start #{selIndex + 1}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={startMatch}
@@ -460,8 +617,21 @@ export const BattleArenaView: React.FC = () => {
   const currentOwner = activeSide === 'player' ? match.player : match.opponent;
   const currentEnemy = activeSide === 'player' ? match.opponent : match.player;
 
-  const handlePlayDirectOrSummon = (card: BattleCardInstance, targetUnitId?: string) => {
-    const res = playCardFromHand(match, activeSide, card.instanceId, ruleset, activeWorld, targetUnitId);
+  const handlePlayDirectOrSummon = (
+    card: BattleCardInstance,
+    targetUnitId?: string,
+    playToBench?: boolean
+  ) => {
+    const res = playCardFromHand(
+      match,
+      activeSide,
+      card.instanceId,
+      ruleset,
+      activeWorld,
+      targetUnitId,
+      Math.random,
+      playToBench !== undefined ? { playToBench } : undefined
+    );
     if (res.error) notify(res.error);
     else {
       setMatch(res.match);
@@ -473,7 +643,11 @@ export const BattleArenaView: React.FC = () => {
     ? currentOwner.hand.find((c) => c.instanceId === draggingCardId) ?? null
     : null;
 
-  const handleDropOnBoard = (targetSide: 'player' | 'opponent', e: React.DragEvent) => {
+  const handleDropOnBoard = (
+    targetSide: 'player' | 'opponent',
+    e: React.DragEvent,
+    playToBench?: boolean
+  ) => {
     e.preventDefault();
     setDropZoneHover(null);
     if (!isPlayerControllable || match.winner || targetSide !== activeSide) {
@@ -485,10 +659,10 @@ export const BattleArenaView: React.FC = () => {
     const card = currentOwner.hand.find((c) => c.instanceId === cardId);
     if (!card) return;
     if (card.cardKind === 'equipment') {
-      notify('Drag Equipment directly onto a friendly unit on your board!');
+      notify('Drag Equipment directly onto a friendly unit on your board or bench!');
       return;
     }
-    handlePlayDirectOrSummon(card, currentEnemy.board[0]?.instanceId);
+    handlePlayDirectOrSummon(card, currentEnemy.board[0]?.instanceId, playToBench);
   };
 
   const handleDropOnUnit = (unit: BattleUnit, ownerSide: 'player' | 'opponent', e: React.DragEvent) => {
@@ -571,14 +745,11 @@ export const BattleArenaView: React.FC = () => {
   };
 
   const handleEndTurn = () => {
-    if (match.winner) return;
+    if (match.winner || match.pendingChoice) return;
     setSelectedHandCard(null);
     setSelectedAttackerId(null);
     setPendingAbility(null);
-    let next = endTurn(match, ruleset, activeWorld);
-    if (match.mode === 'ai' && next.activeSide === 'opponent' && !next.winner) {
-      next = runFullAITurn(next, 'opponent', ruleset, activeWorld);
-    }
+    const next = endTurn(match, ruleset, activeWorld);
     setMatch(next);
   };
 
@@ -761,6 +932,15 @@ export const BattleArenaView: React.FC = () => {
     const use2DBattler = Boolean(settings.featureToggles.battlers2D && unit.battler2D?.image);
     const tapState = isUnitTapped(unit, ruleset, match);
     const isEnteringOpponent = side === 'opponent' && enteringUnitIds.includes(unit.instanceId);
+    const isEnteringPlayer = side === 'player' && playerEnteringUnitIds.includes(unit.instanceId);
+    const isLunging = attackingUnitIds.some((a) => a.unitId === unit.instanceId);
+    const animClasses = [
+      isEnteringOpponent ? 'arena-slide-in-opponent' : '',
+      isEnteringPlayer ? 'arena-slide-in-player' : '',
+      isLunging ? (side === 'opponent' ? 'arena-lunge-down' : 'arena-lunge-up') : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
     const canReceiveDrop = Boolean(
       isFriendly &&
         draggingCard &&
@@ -790,6 +970,25 @@ export const BattleArenaView: React.FC = () => {
         ? 'ring-2 ring-dashed ring-amber-400/60 rounded-xl'
         : '';
 
+    const buildAttachedEquipCardInstance = (eq: BattleUnit['attachedEquipment'][number]): BattleCardInstance => {
+      const eqDef = studio.equipment.find((e) => e.id === eq.equipmentDefId);
+      return {
+        instanceId: eq.instanceId,
+        cardKind: 'equipment',
+        entityId: eq.equipmentDefId,
+        variationId: eqDef ? (settings.variations[0]?.id ?? 'var_std') : 'var_std',
+        setId: eqDef?.setId,
+        name: eq.name,
+        image: eq.image ?? eqDef?.image,
+        rarityId: eqDef?.rarityId ?? settings.rarities[0]?.id ?? 'rar_common',
+        traitIds: [],
+        playCosts: eqDef?.playCosts ?? {},
+        stats: eq.statBonuses,
+        abilities: eq.abilities,
+        slotId: eq.slotId,
+      };
+    };
+
     const renderUnitMetaAndActions = () => (
       <>
         {/* Custom Status Badges */}
@@ -803,7 +1002,7 @@ export const BattleArenaView: React.FC = () => {
                   key={st.id}
                   title={`${def.name}: ${def.description} (${st.remainingTurns}t)`}
                   className="px-1.5 py-0.5 rounded text-[9px] font-semibold inline-flex items-center gap-0.5 border border-white/10"
-                  style={{ backgroundColor: `${def.color}25`, color: def.color }}
+                  style={{ backgroundColor: `${def.color}25`, color: def.labelColor ?? def.color }}
                 >
                   <TaxonomyBadge
                     icon={def.icon}
@@ -811,6 +1010,8 @@ export const BattleArenaView: React.FC = () => {
                     iconDisplayMode={def.iconDisplayMode}
                     replaceTextWithIcon={def.replaceTextWithIcon}
                     color={def.color}
+                    iconColor={def.iconColor}
+                    labelColor={def.labelColor}
                     iconSize={9}
                     suffix={<span>({st.remainingTurns})</span>}
                   />
@@ -820,23 +1021,42 @@ export const BattleArenaView: React.FC = () => {
           </div>
         )}
 
-        {/* Attached Equipment */}
+        {/* Attached Equipment Full Cards Visible Beneath Equipped Unit */}
         {unit.attachedEquipment.length > 0 && (
-          <div className="flex flex-wrap gap-1 justify-center">
-            {unit.attachedEquipment.map((eq) => {
-              const slotDef = settings.equipmentSlots.find((sl) => sl.id === eq.slotId);
-              return (
-                <span
-                  key={eq.instanceId}
-                  className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] text-amber-200 inline-flex items-center gap-0.5"
-                >
-                  {slotDef?.iconDisplayMode !== 'label_only' && (
-                    <IconDisplay icon={slotDef?.icon} fallbackLucide="Shield" size={8} color="#fde68a" />
-                  )}
-                  {eq.name}
-                </span>
-              );
-            })}
+          <div className="w-full space-y-1 pt-1" data-attached-equipment-cards="true">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-amber-300/90 text-center">
+              Equipped Gear ({unit.attachedEquipment.length})
+            </div>
+            <div className="flex flex-wrap gap-1.5 justify-center">
+              {unit.attachedEquipment.map((eq) => {
+                const eqCardInst = buildAttachedEquipCardInstance(eq);
+                const liveEq = buildLiveEntityForHandCard(eqCardInst);
+                const slotDef = settings.equipmentSlots.find((sl) => sl.id === eq.slotId);
+                return (
+                  <div
+                    key={eq.instanceId}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setInspectedEquipCard(eqCardInst);
+                    }}
+                    title={`Click to inspect ${eq.name} (${slotDef?.name ?? 'Gear'})`}
+                    className="cursor-pointer transition hover:scale-105 rounded-xl overflow-hidden border border-amber-400/40 bg-slate-950/60"
+                    style={{ width: '112px' }}
+                  >
+                    <div style={{ transform: 'scale(0.62)', transformOrigin: 'top left', width: '180px', height: '160px' }}>
+                      <CardRenderer
+                        world={activeWorld}
+                        kind="equipment"
+                        entity={liveEq.entity}
+                        size="sm"
+                        disable3D
+                        useExactStats
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -908,9 +1128,7 @@ export const BattleArenaView: React.FC = () => {
           data-tapped={tapState.tapped ? 'true' : undefined}
           onClick={() => handleUnitClick(unit, side)}
           {...unitDropProps}
-          className={`w-36 flex flex-col items-center gap-1.5 cursor-pointer transition relative ${
-            isEnteringOpponent ? 'arena-slide-in-opponent' : ''
-          } ${dropRingClass} ${
+          className={`w-36 flex flex-col items-center gap-1.5 cursor-pointer transition relative ${animClasses} ${dropRingClass} ${
             isAttacker
               ? 'scale-105'
               : readyToAttack && isPlayerControllable
@@ -1025,9 +1243,7 @@ export const BattleArenaView: React.FC = () => {
           data-tapped={tapState.tapped ? 'true' : undefined}
           onClick={() => handleUnitClick(unit, side)}
           {...unitDropProps}
-          className={`w-40 p-2 flex flex-col items-center gap-1.5 cursor-pointer transition relative ${
-            isEnteringOpponent ? 'arena-slide-in-opponent' : ''
-          } ${dropRingClass} ${
+          className={`w-40 p-2 flex flex-col items-center gap-1.5 cursor-pointer transition relative ${animClasses} ${dropRingClass} ${
             isAttacker
               ? 'scale-105 drop-shadow-[0_0_16px_rgba(251,191,36,0.55)]'
               : readyToAttack && isPlayerControllable
@@ -1102,9 +1318,7 @@ export const BattleArenaView: React.FC = () => {
         key={unit.instanceId}
         data-tapped={tapState.tapped ? 'true' : undefined}
         {...unitDropProps}
-        className={`w-44 flex flex-col items-center gap-1.5 relative transition ${
-          isEnteringOpponent ? 'arena-slide-in-opponent' : ''
-        } ${dropRingClass} ${
+        className={`w-44 flex flex-col items-center gap-1.5 relative transition ${animClasses} ${dropRingClass} ${
           readyToAttack && isPlayerControllable ? 'ring-1 ring-emerald-400/60 rounded-xl' : ''
         }`}
       >
@@ -1184,6 +1398,14 @@ export const BattleArenaView: React.FC = () => {
               </div>
             )}
             <span className="text-[11px] text-slate-400">Deck: {p.deck.length} • Hand: {p.hand.length}</span>
+            <button
+              type="button"
+              onClick={() => setViewingGraveyardSide(p.side)}
+              title={`Inspect ${p.name}'s Discard / Graveyard in chronological order`}
+              className="px-2 py-0.5 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300 inline-flex items-center gap-1"
+            >
+              <Eye size={10} className="text-purple-400" /> Graveyard ({p.graveyard.length})
+            </button>
             {isTopOpponent && p.hand.length > 0 && (
               <div className="hidden sm:flex items-center -space-x-4 pl-1" title={`${p.name}'s Hidden Hand`}>
                 {p.hand.slice(0, 6).map((hc) => (
@@ -1211,9 +1433,9 @@ export const BattleArenaView: React.FC = () => {
                 key={r.id}
                 title={r.name}
                 className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
-                style={{ color: r.color }}
+                style={{ color: r.labelColor ?? r.color }}
               >
-                {mode !== 'label_only' && <IconDisplay icon={r.icon} size={12} color={r.color} />}
+                {mode !== 'label_only' && <IconDisplay icon={r.icon} size={12} color={r.iconColor ?? r.color} />}
                 {mode !== 'icon_only' && <span>{r.name}:</span>}
                 <span>
                   {p.resources[r.id] ?? 0}
@@ -1255,8 +1477,15 @@ export const BattleArenaView: React.FC = () => {
       {/* Main Battlefield */}
       <div className="xl:col-span-9 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-semibold text-slate-300">
-            Turn {match.turn} • <span className="text-amber-300">{currentOwner.name}&apos;s Turn</span> ({ruleset.name})
+          <div className="text-xs font-semibold text-slate-300 flex items-center gap-2">
+            <span>
+              Turn {match.turn} • <span className="text-amber-300">{currentOwner.name}&apos;s Turn</span> ({ruleset.name})
+            </span>
+            {match.mode === 'ai' && match.activeSide === 'opponent' && !match.winner && (
+              <span className="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[10px] font-bold animate-pulse">
+                AI Acting...
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <label
@@ -1274,7 +1503,7 @@ export const BattleArenaView: React.FC = () => {
             <button
               type="button"
               onClick={handleEndTurn}
-              disabled={Boolean(match.winner)}
+              disabled={Boolean(match.winner) || Boolean(match.pendingChoice) || (match.mode === 'ai' && match.activeSide === 'opponent')}
               className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold disabled:opacity-40"
             >
               End Turn
@@ -1290,9 +1519,24 @@ export const BattleArenaView: React.FC = () => {
           </div>
         </div>
 
-        {bannerMsg && (
-          <div className="px-3 py-2 rounded-lg bg-amber-500/20 border border-amber-400/50 text-xs text-amber-200">
-            {bannerMsg}
+        {/* Floating Invalid-Action Toast Notifications */}
+        {toasts.length > 0 && (
+          <div className="fixed top-16 right-4 z-50 flex flex-col gap-2 max-w-xs">
+            {toasts.map((t) => (
+              <div
+                key={t.id}
+                className="px-3.5 py-2.5 rounded-xl bg-slate-950/95 border border-amber-400/70 text-xs font-semibold text-amber-200 shadow-2xl flex items-center justify-between gap-2 backdrop-blur-md"
+              >
+                <span>{t.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
@@ -1365,58 +1609,188 @@ export const BattleArenaView: React.FC = () => {
           )}
 
           {renderPlayerHud(match.opponent, activeSide === 'player')}
-          <div
-            data-board-zone="opponent"
-            onDragOver={(e) => {
-              if (!isPlayerControllable || activeSide !== 'opponent' || !draggingCard || draggingCard.cardKind === 'equipment') return;
-              e.preventDefault();
-              if (dropZoneHover !== 'board_opponent') setDropZoneHover('board_opponent');
-            }}
-            onDragLeave={() => {
-              if (dropZoneHover === 'board_opponent') setDropZoneHover(null);
-            }}
-            onDrop={(e) => handleDropOnBoard('opponent', e)}
-            className={`min-h-[170px] rounded-xl bg-[#0e1320] border p-3 flex flex-wrap gap-3 items-center justify-center transition ${
-              dropZoneHover === 'board_opponent'
-                ? 'border-amber-400 ring-2 ring-amber-400/50 bg-amber-500/5'
-                : isPlayerControllable && activeSide === 'opponent' && draggingCard && draggingCard.cardKind !== 'equipment'
-                  ? 'border-amber-400/60 border-dashed'
-                  : 'border-slate-800'
-            }`}
-          >
-            {match.opponent.board.length === 0 ? (
-              <span className="text-xs text-slate-600">Opponent board is empty</span>
-            ) : (
-              match.opponent.board.map((u) => renderUnitCard(u, 'opponent'))
-            )}
-          </div>
+          {ruleset.boardMode === 'active_bench' ? (
+            <div className="space-y-2.5" data-active-bench-side="opponent">
+              {/* Opponent Separate Bench Zone */}
+              <div
+                data-bench-zone="opponent"
+                onDragOver={(e) => {
+                  if (!isPlayerControllable || activeSide !== 'opponent' || !draggingCard || draggingCard.cardKind === 'equipment') return;
+                  e.preventDefault();
+                  if (dropZoneHover !== 'bench_opponent') setDropZoneHover('bench_opponent');
+                }}
+                onDragLeave={() => {
+                  if (dropZoneHover === 'bench_opponent') setDropZoneHover(null);
+                }}
+                onDrop={(e) => handleDropOnBoard('opponent', e, true)}
+                className={`min-h-[140px] rounded-xl bg-[#0c111d] border p-3 space-y-2 transition ${
+                  dropZoneHover === 'bench_opponent'
+                    ? 'border-sky-400 ring-2 ring-sky-400/40'
+                    : 'border-slate-800/90'
+                }`}
+              >
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 text-center">
+                  {match.opponent.name} Bench
+                </div>
+                <div className="flex flex-wrap gap-4 items-start justify-center">
+                  {match.opponent.board.filter((u) => !u.isActiveSlot).length === 0 ? (
+                    <span className="text-xs text-slate-600 py-4">Bench empty</span>
+                  ) : (
+                    match.opponent.board.filter((u) => !u.isActiveSlot).map((u) => renderUnitCard(u, 'opponent'))
+                  )}
+                </div>
+              </div>
 
-          {/* Player Board & HUD */}
-          <div
-            data-board-zone="player"
-            onDragOver={(e) => {
-              if (!isPlayerControllable || activeSide !== 'player' || !draggingCard || draggingCard.cardKind === 'equipment') return;
-              e.preventDefault();
-              if (dropZoneHover !== 'board_player') setDropZoneHover('board_player');
-            }}
-            onDragLeave={() => {
-              if (dropZoneHover === 'board_player') setDropZoneHover(null);
-            }}
-            onDrop={(e) => handleDropOnBoard('player', e)}
-            className={`min-h-[170px] rounded-xl bg-[#0e1320] border p-3 flex flex-wrap gap-3 items-center justify-center transition ${
-              dropZoneHover === 'board_player'
-                ? 'border-amber-400 ring-2 ring-amber-400/50 bg-amber-500/5'
-                : isPlayerControllable && activeSide === 'player' && draggingCard && draggingCard.cardKind !== 'equipment'
-                  ? 'border-amber-400/60 border-dashed'
-                  : 'border-slate-800'
-            }`}
-          >
-            {match.player.board.length === 0 ? (
-              <span className="text-xs text-slate-600">Board empty — play or drag a card from hand.</span>
-            ) : (
-              match.player.board.map((u) => renderUnitCard(u, 'player'))
-            )}
-          </div>
+              {/* Opponent Main Active Slot */}
+              <div
+                data-board-zone="opponent"
+                onDragOver={(e) => {
+                  if (!isPlayerControllable || activeSide !== 'opponent' || !draggingCard || draggingCard.cardKind === 'equipment') return;
+                  e.preventDefault();
+                  if (dropZoneHover !== 'board_opponent') setDropZoneHover('board_opponent');
+                }}
+                onDragLeave={() => {
+                  if (dropZoneHover === 'board_opponent') setDropZoneHover(null);
+                }}
+                onDrop={(e) => handleDropOnBoard('opponent', e, false)}
+                className={`min-h-[190px] rounded-xl bg-gradient-to-b from-[#131a2c] to-[#0e1320] border p-3.5 space-y-2 transition ${
+                  dropZoneHover === 'board_opponent'
+                    ? 'border-amber-400 ring-2 ring-amber-400/50'
+                    : 'border-amber-500/35'
+                }`}
+              >
+                <div className="text-[10px] font-black uppercase tracking-wider text-amber-300 text-center">
+                  Active Vanguard
+                </div>
+                <div className="flex flex-wrap gap-4 items-start justify-center">
+                  {match.opponent.board.filter((u) => u.isActiveSlot).length === 0 ? (
+                    <span className="text-xs text-slate-600 py-6">No Active unit</span>
+                  ) : (
+                    match.opponent.board.filter((u) => u.isActiveSlot).map((u) => renderUnitCard(u, 'opponent'))
+                  )}
+                </div>
+              </div>
+
+              {/* Player Main Active Slot */}
+              <div
+                data-board-zone="player"
+                onDragOver={(e) => {
+                  if (!isPlayerControllable || activeSide !== 'player' || !draggingCard || draggingCard.cardKind === 'equipment') return;
+                  e.preventDefault();
+                  if (dropZoneHover !== 'board_player') setDropZoneHover('board_player');
+                }}
+                onDragLeave={() => {
+                  if (dropZoneHover === 'board_player') setDropZoneHover(null);
+                }}
+                onDrop={(e) => handleDropOnBoard('player', e, false)}
+                className={`min-h-[190px] rounded-xl bg-gradient-to-t from-[#131a2c] to-[#0e1320] border p-3.5 space-y-2 transition ${
+                  dropZoneHover === 'board_player'
+                    ? 'border-amber-400 ring-2 ring-amber-400/50'
+                    : 'border-amber-500/35'
+                }`}
+              >
+                <div className="text-[10px] font-black uppercase tracking-wider text-amber-300 text-center">
+                  Your Active Vanguard
+                </div>
+                <div className="flex flex-wrap gap-4 items-start justify-center">
+                  {match.player.board.filter((u) => u.isActiveSlot).length === 0 ? (
+                    <span className="text-xs text-slate-600 py-6">
+                      Play a unit here or promote one from your Bench!
+                    </span>
+                  ) : (
+                    match.player.board.filter((u) => u.isActiveSlot).map((u) => renderUnitCard(u, 'player'))
+                  )}
+                </div>
+              </div>
+
+              {/* Player Separate Bench Zone */}
+              <div
+                data-bench-zone="player"
+                onDragOver={(e) => {
+                  if (!isPlayerControllable || activeSide !== 'player' || !draggingCard || draggingCard.cardKind === 'equipment') return;
+                  e.preventDefault();
+                  if (dropZoneHover !== 'bench_player') setDropZoneHover('bench_player');
+                }}
+                onDragLeave={() => {
+                  if (dropZoneHover === 'bench_player') setDropZoneHover(null);
+                }}
+                onDrop={(e) => handleDropOnBoard('player', e, true)}
+                className={`min-h-[160px] rounded-xl bg-[#0c111d] border p-3 space-y-2 transition ${
+                  dropZoneHover === 'bench_player'
+                    ? 'border-sky-400 ring-2 ring-sky-400/40 bg-sky-500/5'
+                    : isPlayerControllable && activeSide === 'player' && draggingCard && draggingCard.cardKind !== 'equipment'
+                      ? 'border-sky-400/60 border-dashed'
+                      : 'border-slate-800/90'
+                }`}
+              >
+                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300 text-center">
+                  {match.player.name} Bench (Drag or Play Here)
+                </div>
+                <div className="flex flex-wrap gap-4 items-start justify-center">
+                  {match.player.board.filter((u) => !u.isActiveSlot).length === 0 ? (
+                    <span className="text-xs text-slate-600 py-4">Bench empty — play reserve units here</span>
+                  ) : (
+                    match.player.board.filter((u) => !u.isActiveSlot).map((u) => renderUnitCard(u, 'player'))
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div
+                data-board-zone="opponent"
+                onDragOver={(e) => {
+                  if (!isPlayerControllable || activeSide !== 'opponent' || !draggingCard || draggingCard.cardKind === 'equipment') return;
+                  e.preventDefault();
+                  if (dropZoneHover !== 'board_opponent') setDropZoneHover('board_opponent');
+                }}
+                onDragLeave={() => {
+                  if (dropZoneHover === 'board_opponent') setDropZoneHover(null);
+                }}
+                onDrop={(e) => handleDropOnBoard('opponent', e)}
+                className={`min-h-[170px] rounded-xl bg-[#0e1320] border p-3 flex flex-wrap gap-3 items-center justify-center transition ${
+                  dropZoneHover === 'board_opponent'
+                    ? 'border-amber-400 ring-2 ring-amber-400/50 bg-amber-500/5'
+                    : isPlayerControllable && activeSide === 'opponent' && draggingCard && draggingCard.cardKind !== 'equipment'
+                      ? 'border-amber-400/60 border-dashed'
+                      : 'border-slate-800'
+                }`}
+              >
+                {match.opponent.board.length === 0 ? (
+                  <span className="text-xs text-slate-600">Opponent board is empty</span>
+                ) : (
+                  match.opponent.board.map((u) => renderUnitCard(u, 'opponent'))
+                )}
+              </div>
+
+              {/* Player Board & HUD */}
+              <div
+                data-board-zone="player"
+                onDragOver={(e) => {
+                  if (!isPlayerControllable || activeSide !== 'player' || !draggingCard || draggingCard.cardKind === 'equipment') return;
+                  e.preventDefault();
+                  if (dropZoneHover !== 'board_player') setDropZoneHover('board_player');
+                }}
+                onDragLeave={() => {
+                  if (dropZoneHover === 'board_player') setDropZoneHover(null);
+                }}
+                onDrop={(e) => handleDropOnBoard('player', e)}
+                className={`min-h-[170px] rounded-xl bg-[#0e1320] border p-3 flex flex-wrap gap-3 items-center justify-center transition ${
+                  dropZoneHover === 'board_player'
+                    ? 'border-amber-400 ring-2 ring-amber-400/50 bg-amber-500/5'
+                    : isPlayerControllable && activeSide === 'player' && draggingCard && draggingCard.cardKind !== 'equipment'
+                      ? 'border-amber-400/60 border-dashed'
+                      : 'border-slate-800'
+                }`}
+              >
+                {match.player.board.length === 0 ? (
+                  <span className="text-xs text-slate-600">Board empty — play or drag a card from hand.</span>
+                ) : (
+                  match.player.board.map((u) => renderUnitCard(u, 'player'))
+                )}
+              </div>
+            </>
+          )}
           {renderPlayerHud(match.player, activeSide === 'opponent')}
         </div>
 
@@ -1489,7 +1863,7 @@ export const BattleArenaView: React.FC = () => {
                         ruleset.allowEvolutionInBattle &&
                         card.evolvesFromId &&
                         currentOwner.board.some((u) => u.entityId === card.evolvesFromId);
-                      if (hasBaseOnBoard) {
+                      if (hasBaseOnBoard || (ruleset.boardMode === 'active_bench' && currentOwner.board.length > 0)) {
                         setSelectedHandCard(isSelected ? null : card);
                       } else {
                         handlePlayDirectOrSummon(card, currentEnemy.board[0]?.instanceId);
@@ -1497,16 +1871,30 @@ export const BattleArenaView: React.FC = () => {
                     }}
                   />
                   {isSelected && card.cardKind !== 'equipment' && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handlePlayDirectOrSummon(card, currentEnemy.board[0]?.instanceId);
-                      }}
-                      className="w-full py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-bold shadow"
-                    >
-                      Play
-                    </button>
+                    <div className="flex gap-1 w-full">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePlayDirectOrSummon(card, currentEnemy.board[0]?.instanceId, false);
+                        }}
+                        className="flex-1 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-bold shadow"
+                      >
+                        {ruleset.boardMode === 'active_bench' ? 'Active' : 'Play'}
+                      </button>
+                      {ruleset.boardMode === 'active_bench' && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlayDirectOrSummon(card, currentEnemy.board[0]?.instanceId, true);
+                          }}
+                          className="flex-1 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-bold shadow"
+                        >
+                          To Bench
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -1608,17 +1996,245 @@ export const BattleArenaView: React.FC = () => {
                 className={`px-2 py-1.5 rounded-md border border-l-[3px] flex items-start gap-1.5 ${meta.box}`}
               >
                 <span className="mt-0.5">{meta.icon}</span>
-                <div className="min-w-0 flex-1 leading-snug">
-                  <span className="text-[9px] font-black uppercase tracking-wider opacity-75 mr-1">
-                    [T{entry.turn} {meta.tag}]
-                  </span>
-                  <span>{entry.text}</span>
+                <div className="min-w-0 flex-1 leading-snug space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[9px] font-black uppercase tracking-wider opacity-75">
+                      [T{entry.turn} {meta.tag}]
+                    </span>
+                    {entry.sourceEquipmentName ? (
+                      <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/40 text-[9px] font-bold text-amber-200">
+                        Gear: {entry.sourceEquipmentName}
+                        {entry.hostCardName ? ` (on ${entry.hostCardName})` : ''}
+                      </span>
+                    ) : entry.sourceCardName ? (
+                      <span className="px-1.5 py-0.2 rounded bg-slate-900/90 border border-slate-700 text-[9px] font-bold text-sky-200">
+                        {entry.sourceCardName}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div>{entry.text}</div>
                 </div>
               </div>
             );
           })}
         </div>
       </div>
+
+      {/* GRAVEYARD / ORDERED DISCARD PILE MODAL */}
+      {viewingGraveyardSide && (() => {
+        const gPlayer = viewingGraveyardSide === 'player' ? match.player : match.opponent;
+        return (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+            <div className="w-full max-w-4xl max-h-[85vh] flex flex-col rounded-2xl bg-[#131826] border border-purple-500/40 p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-extrabold text-purple-200 flex items-center gap-2">
+                    <Skull size={16} /> {gPlayer.name}&apos;s Graveyard / Discard Pile ({gPlayer.graveyard.length})
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Cards remain here in exact chronological discard/defeat order for revival or inspection.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingGraveyardSide(null)}
+                  className="p-1.5 rounded bg-slate-800 text-slate-300"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto flex flex-wrap gap-4 justify-center sm:justify-start p-1">
+                {gPlayer.graveyard.length === 0 ? (
+                  <div className="w-full py-12 text-center text-xs text-slate-500">
+                    Graveyard is currently empty.
+                  </div>
+                ) : (
+                  gPlayer.graveyard.map((gCard, idx) => {
+                    const liveG = buildLiveEntityForHandCard(gCard);
+                    return (
+                      <div key={`${gCard.instanceId}_${idx}`} className="flex flex-col items-center gap-1.5">
+                        <div className="text-[10px] font-bold text-purple-300 px-2 py-0.5 rounded-full bg-purple-950/70 border border-purple-500/40">
+                          #{gCard.discardOrder ?? idx + 1} • Turn {gCard.discardedTurn ?? '?'}
+                        </div>
+                        <CardRenderer
+                          world={activeWorld}
+                          kind={liveG.kind}
+                          entity={liveG.entity}
+                          variationId={gCard.variationId}
+                          setIdOverride={gCard.setId}
+                          size="sm"
+                          disable3D
+                          useExactStats
+                        />
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* FULL-CARD INTERACTIVE SELECTION MODAL (REVIVE / DECK SEARCH) */}
+      {match.pendingChoice && (() => {
+        const ch = match.pendingChoice;
+        return (
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+            <div className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-[#131826] border border-amber-400/55 p-5 space-y-4 shadow-2xl">
+              <div className="border-b border-slate-800 pb-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  {ch.sourceEquipmentName
+                    ? `${ch.sourceEquipmentName} (on ${ch.hostCardName ?? ch.sourceCardName})`
+                    : ch.sourceCardName}{' '}
+                  • Card Selection
+                </div>
+                <h3 className="text-lg font-extrabold text-slate-100 mt-0.5">{ch.prompt}</h3>
+                <p className="text-xs text-slate-400">
+                  Selected {pendingSelectedIds.length} / {ch.maxSelect} (pick {ch.minSelect} to {ch.maxSelect})
+                </p>
+              </div>
+
+              <div className="flex-1 overflow-y-auto flex flex-wrap gap-4 justify-center sm:justify-start p-2">
+                {ch.candidates.map((cand, idx) => {
+                  const liveC = buildLiveEntityForHandCard(cand);
+                  const isPicked = pendingSelectedIds.includes(cand.instanceId);
+                  return (
+                    <div key={`${cand.instanceId}_${idx}`} className="flex flex-col items-center gap-1.5 relative">
+                      {ch.sourceZone === 'graveyard' && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-950 border border-purple-500/40 text-purple-200">
+                          Discard #{cand.discardOrder ?? idx + 1}
+                        </span>
+                      )}
+                      <CardRenderer
+                        world={activeWorld}
+                        kind={liveC.kind}
+                        entity={liveC.entity}
+                        variationId={cand.variationId}
+                        setIdOverride={cand.setId}
+                        size="sm"
+                        disable3D
+                        useExactStats
+                        selected={isPicked}
+                        onClick={() => {
+                          setPendingSelectedIds((prev) => {
+                            if (prev.includes(cand.instanceId)) {
+                              return prev.filter((id) => id !== cand.instanceId);
+                            }
+                            if (prev.length >= ch.maxSelect) {
+                              return [...prev.slice(1), cand.instanceId];
+                            }
+                            return [...prev, cand.instanceId];
+                          });
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
+                <button
+                  type="button"
+                  disabled={pendingSelectedIds.length < ch.minSelect}
+                  onClick={() => {
+                    const res = resolvePendingChoice(match, pendingSelectedIds, ruleset, activeWorld);
+                    if (res.error) notify(res.error);
+                    else {
+                      setMatch(res.match);
+                      setPendingSelectedIds([]);
+                    }
+                  }}
+                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold disabled:opacity-40"
+                >
+                  Confirm Selection ({pendingSelectedIds.length})
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* EQUIPPED GEAR ZOOM INSPECTOR */}
+      {inspectedEquipCard && (
+        <div
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+          onClick={() => setInspectedEquipCard(null)}
+        >
+          <div className="flex flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
+            <CardRenderer
+              world={activeWorld}
+              kind="equipment"
+              entity={buildLiveEntityForHandCard(inspectedEquipCard).entity}
+              size="lg"
+              useExactStats
+            />
+            <button
+              type="button"
+              onClick={() => setInspectedEquipCard(null)}
+              className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* VICTORY / MATCH RESULT MODAL */}
+      {match.winner && showVictoryModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="w-full max-w-md rounded-2xl bg-[#131826] border border-amber-400/60 p-6 space-y-4 shadow-2xl text-center">
+            <Trophy size={36} className="mx-auto text-amber-400" />
+            <div className="space-y-1">
+              <h3 className="text-xl font-black text-amber-300">
+                {match.winner === 'player'
+                  ? `${match.player.name} Wins!`
+                  : match.winner === 'opponent'
+                    ? `${match.opponent.name} Wins!`
+                    : 'Draw!'}
+              </h3>
+              <p className="text-xs text-slate-300">{match.winReason}</p>
+            </div>
+            {victoryRewardItems.length > 0 && (
+              <div className="rounded-xl bg-slate-950/80 border border-emerald-500/35 p-3 space-y-2">
+                <div className="text-[11px] font-bold text-emerald-300 inline-flex items-center gap-1">
+                  <Gift size={13} /> Earned Victory Rewards
+                </div>
+                <div className="flex flex-wrap gap-1.5 justify-center">
+                  {victoryRewardItems.map((item, i) => (
+                    <span
+                      key={i}
+                      className="px-2.5 py-1 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-[11px] font-bold text-emerald-200 inline-flex items-center gap-1"
+                    >
+                      {item.kind === 'currency' && <CurrencyIcon currency={item.currency} size={11} />}
+                      {item.kind === 'pack' && <Package size={11} className="text-purple-300" />}
+                      {item.kind === 'box' && <Box size={11} className="text-indigo-300" />}
+                      {item.kind === 'card' && <Layers size={11} className="text-cyan-300" />}
+                      {item.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={startMatch}
+                className="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold"
+              >
+                Play Again
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowVictoryModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold"
+              >
+                Review Board
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

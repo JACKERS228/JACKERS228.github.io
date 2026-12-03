@@ -629,6 +629,75 @@
   animation: arenaSlideInOpponent 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes arenaSlideInPlayer {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.88);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes arenaAttackLungeDown {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(26px) scale(1.07);
+    box-shadow: 0 12px 26px rgba(244, 63, 94, 0.45);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes arenaAttackLungeUp {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(-26px) scale(1.07);
+    box-shadow: 0 12px 26px rgba(56, 189, 248, 0.45);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes newPullAuraPulse {
+  0%, 100% {
+    box-shadow: 0 0 18px rgba(251, 191, 36, 0.55), 0 0 36px rgba(56, 189, 248, 0.32);
+    transform: translateY(0);
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(251, 191, 36, 0.85), 0 0 54px rgba(168, 85, 247, 0.5);
+    transform: translateY(-2px);
+  }
+}
+
+.arena-slide-in-player {
+  animation: arenaSlideInPlayer 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.arena-lunge-down {
+  animation: arenaAttackLungeDown 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.arena-lunge-up {
+  animation: arenaAttackLungeUp 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.new-pull-aura {
+  animation: newPullAuraPulse 2.1s ease-in-out infinite;
+  border-radius: 0.9rem;
+}
+
 .arena-slide-out-discard {
   animation: arenaSlideOutDiscard 1.25s cubic-bezier(0.22, 1, 0.36, 1) both;
 }

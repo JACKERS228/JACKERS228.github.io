@@ -570,13 +570,15 @@ export const EcosystemRosterView: React.FC = () => {
                         settings.stats.length < 4 ? 'min-w-[44px]' : ''
                       }`}
                     >
-                      <div className="text-[8px] font-bold flex items-center justify-center" style={{ color: st.color }}>
+                      <div className="text-[8px] font-bold flex items-center justify-center" style={{ color: st.labelColor ?? st.color }}>
                         <TaxonomyBadge
                           icon={st.icon}
                           label={st.shortLabel}
                           iconDisplayMode={st.iconDisplayMode}
                           replaceTextWithIcon={st.replaceTextWithIcon}
                           color={st.color}
+                          iconColor={st.iconColor}
+                          labelColor={st.labelColor}
                           iconSize={9}
                         />
                       </div>
@@ -1232,7 +1234,7 @@ export const EcosystemRosterView: React.FC = () => {
                         <div>
                           <span
                             className="px-1.5 py-0.5 rounded text-[10px] font-bold mr-2 inline-flex items-center"
-                            style={{ backgroundColor: `${rType?.color ?? '#38bdf8'}25`, color: rType?.color ?? '#38bdf8' }}
+                            style={{ backgroundColor: `${rType?.color ?? '#38bdf8'}25`, color: rType?.labelColor ?? rType?.color ?? '#38bdf8' }}
                           >
                             <TaxonomyBadge
                               icon={rType?.icon}
@@ -1240,6 +1242,8 @@ export const EcosystemRosterView: React.FC = () => {
                               iconDisplayMode={rType?.iconDisplayMode}
                               replaceTextWithIcon={rType?.replaceTextWithIcon}
                               color={rType?.color ?? '#38bdf8'}
+                              iconColor={rType?.iconColor}
+                              labelColor={rType?.labelColor}
                               iconSize={10}
                             />
                           </span>

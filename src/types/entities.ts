@@ -35,7 +35,10 @@ export type EffectType =
   | 'apply_status'
   | 'summon_token'
   | 'destroy'
-  | 'trigger_evolve';
+  | 'trigger_evolve'
+  | 'revive_from_graveyard'
+  | 'search_deck_discard'
+  | 'search_deck_play';
 
 export interface AbilityEffect {
   id: string;
@@ -48,6 +51,9 @@ export interface AbilityEffect {
   resourceId?: string;
   statusId?: string;
   durationTurns?: number;
+  deckSource?: 'self' | 'opponent';
+  reviveDestination?: 'board' | 'hand';
+  forcePlaySide?: 'caster' | 'owner';
   tokenName?: string;
   tokenHp?: number;
   tokenAtk?: number;

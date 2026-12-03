@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { getWorldStorageAdapter } from '../db/storageAdapter';
 import { createBlankWorld } from '../data/defaultWorld';
-import { normalizeWorldData } from '../data/normalizeWorld';
+import { normalizeCareerStats, normalizeWorldData } from '../data/normalizeWorld';
 import { createSampleUniverse } from '../data/sampleUniverse';
 import {
   evaluateHaggleOffer,
@@ -12,6 +12,7 @@ import {
 } from '../engine/marketEngine';
 import {
   addEntryToCollectionList,
+  addProfileCurrencySpent,
   applyBuyBoosterPack,
   applyBuyBoxSet,
   applyConsumeBoosterPacks,
@@ -28,6 +29,7 @@ import {
 import type {
   BattleRuleset,
   BattleVictoryRewards,
+  BoardMode,
   BoosterPackDef,
   BoxSetDef,
   CardKind,
@@ -133,7 +135,13 @@ interface GameStoreState {
   deleteBoosterPack: (packId: string) => void;
   upsertBoxSet: (box: BoxSetDef) => void;
   deleteBoxSet: (boxId: string) => void;
-  recordPackPulls: (packId: string, packName: string, pulls: PackPullItem[]) => void;
+  recordPackPulls: (packId: string, packName: string, pulls: PackPullItem[], packsCount?: number) => void;
+  recordMatchResult: (
+    profileId: string,
+    boardMode: BoardMode,
+    battleMode: 'ai' | 'hotseat',
+    won: boolean
+  ) => void;
   addDirectToCollection: (
     cardKind: CardKind,
     entityId: string,
@@ -163,7 +171,13 @@ interface GameStoreState {
     input: Omit<MarketListing, 'id' | 'sellerType' | 'sellerId' | 'sellerName' | 'createdAt'>
   ) => { ok: boolean; error?: string };
   cancelPlayerMarketListing: (listingId: string) => void;
-  advanceAuctionRound: () => { ok: boolean; remainingSec?: number; events: string[] };
+  advanceAuctionRound: () => {
+    ok: boolean;
+    remainingSec?: number;
+    events: string[];
+    revenueByCurrency?: Record<string, number>;
+    wonCount?: number;
+  };
   createPlayerTradeRequest: (
     input: Omit<MarketTradeRequest, 'id' | 'posterType' | 'posterId' | 'posterName' | 'createdAt'>
   ) => { ok: boolean; error?: string };
@@ -343,8 +357,10 @@ function consumeAssetSpecsFromProfile(
       }
     }
 
+    let nextCareer = p.careerStats;
     if (currencyId && currencyAmount && currencyAmount > 0 && !world.settings.featureToggles.sandboxFreeMode) {
       nextCurrencies[currencyId] = Math.max(0, (nextCurrencies[currencyId] ?? 0) - currencyAmount);
+      nextCareer = addProfileCurrencySpent(nextCareer, currencyId, currencyAmount, p.pullHistory.length);
     }
 
     if (isActive) nextActiveCollection = nextCol;
@@ -354,6 +370,7 @@ function consumeAssetSpecsFromProfile(
       packInventory: nextPacks,
       boxInventory: nextBoxes,
       currencies: nextCurrencies,
+      careerStats: normalizeCareerStats(nextCareer, p.pullHistory.length),
     };
   });
 
@@ -467,10 +484,12 @@ function deliverListingAndCharge(
   const nextProfiles = withItem.profiles.map((p) => {
     if (p.id !== buyerProfileId) return p;
     const nextCur = { ...p.currencies };
+    let nextCareer = normalizeCareerStats(p.careerStats, p.pullHistory.length);
     if (!isSandbox && totalCost > 0) {
       nextCur[listing.currencyId] = Math.max(0, (nextCur[listing.currencyId] ?? 0) - totalCost);
+      nextCareer = addProfileCurrencySpent(nextCareer, listing.currencyId, totalCost, p.pullHistory.length);
     }
-    return { ...p, currencies: nextCur };
+    return { ...p, currencies: nextCur, careerStats: nextCareer };
   });
 
   const label = getListingLabel(listing, world);
@@ -944,7 +963,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }));
   },
 
-  recordPackPulls: (packId, packName, pulls) => {
+  recordPackPulls: (packId, packName, pulls, packsCount = 1) => {
     get().updateWorld((w) => {
       const now = Date.now();
       let nextCollection = [...w.tcg.collection];
@@ -970,8 +989,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         pulls,
       };
 
+      const nextProfiles = w.profiles.map((p) => {
+        if (p.id !== w.activeProfileId) return p;
+        const cs = normalizeCareerStats(p.careerStats, p.pullHistory.length);
+        return {
+          ...p,
+          careerStats: {
+            ...cs,
+            packsOpened: cs.packsOpened + Math.max(1, packsCount),
+          },
+        };
+      });
+
       return {
         ...w,
+        profiles: nextProfiles,
         tcg: {
           ...w.tcg,
           collection: nextCollection,
@@ -979,6 +1011,34 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
       };
     });
+  },
+
+  recordMatchResult: (profileId, boardMode, battleMode, won) => {
+    get().updateWorld((w) => ({
+      ...w,
+      profiles: w.profiles.map((p) => {
+        if (p.id !== profileId) return p;
+        const cs = normalizeCareerStats(p.careerStats, p.pullHistory.length);
+        return {
+          ...p,
+          careerStats: {
+            ...cs,
+            gamesPlayed: cs.gamesPlayed + 1,
+            gamesWonTotal: won ? cs.gamesWonTotal + 1 : cs.gamesWonTotal,
+            gamesWonByMode: {
+              ...cs.gamesWonByMode,
+              [boardMode]: won ? (cs.gamesWonByMode[boardMode] ?? 0) + 1 : cs.gamesWonByMode[boardMode] ?? 0,
+            },
+            gamesWonByOpponent: {
+              ...cs.gamesWonByOpponent,
+              [battleMode]: won
+                ? (cs.gamesWonByOpponent[battleMode] ?? 0) + 1
+                : cs.gamesWonByOpponent[battleMode] ?? 0,
+            },
+          },
+        };
+      }),
+    }));
   },
 
   addDirectToCollection: (cardKind, entityId, variationId, qty = 1, setId, promoStatBoosts, promoLabel) => {
@@ -1367,7 +1427,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       };
     });
 
-    return { ok: true, events: allLogs };
+    return {
+      ok: true,
+      events: allLogs,
+      revenueByCurrency: res.playerRevenueByCurrency,
+      wonCount: res.wonByPlayer.length,
+    };
   },
 
   createPlayerTradeRequest: (input) => {
