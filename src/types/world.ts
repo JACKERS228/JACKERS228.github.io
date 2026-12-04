@@ -15,6 +15,7 @@ export interface FeatureToggles {
   statuses: boolean;
   pets: boolean;
   equipment: boolean;
+  instants: boolean;
   sets: boolean;
   currencies: boolean;
   sandboxFreeMode: boolean;
@@ -60,6 +61,7 @@ export interface CardSetDef {
   iconDisplayMode?: IconDisplayMode;
   bannerImage?: ImageRef;
   releaseOrder: number;
+  year?: number;
   cardBack?: CardBackConfig;
 }
 
@@ -109,6 +111,8 @@ export interface RarityDef {
   foilStyle: FoilStyle;
   defaultWeight: number;
   statMultiplier: number;
+  /** Multiplier applied to grading fees for cards of this rarity (default 1.0) */
+  gradingCostMultiplier?: number;
   icon?: IconRef;
   iconDisplayMode?: IconDisplayMode;
   replaceTextWithIcon?: boolean;
@@ -143,6 +147,7 @@ export interface CardAppearanceConfig {
     character: CardTypeIconConfig;
     pet: CardTypeIconConfig;
     equipment: CardTypeIconConfig;
+    instant?: CardTypeIconConfig;
     boss: CardTypeIconConfig;
   };
 }
@@ -228,6 +233,8 @@ export interface RaceDef {
   icon?: IconRef;
   iconDisplayMode?: IconDisplayMode;
   replaceTextWithIcon?: boolean;
+  /** Shared battle abilities granted to all cards of this race */
+  abilities?: AbilityDef[];
 }
 
 export type TraitCategory = 'social' | 'combat' | 'temperament' | 'ambition' | 'custom';
@@ -329,6 +336,40 @@ export interface RelationshipTypeDef {
   replaceTextWithIcon?: boolean;
 }
 
+export interface GradingTierDef {
+  id: string;
+  /** Numeric rank (e.g. 1 through 10 on a PSA-style scale) */
+  gradeNumber: number;
+  /** Full name (e.g. 'Gem Mint', 'Mint', 'Poor') */
+  label: string;
+  /** Compact slab badge code (e.g. 'GEM MT', 'MINT', 'PR') */
+  shortLabel: string;
+  /** Relative weighted chance for base grade rolls */
+  weight: number;
+  /** Market value multiplier applied to graded cards of this grade */
+  valueMultiplier: number;
+  /** Slab header accent color */
+  color: string;
+}
+
+export interface GradingConfig {
+  enabled: boolean;
+  /** Flat base fee before rarity multiplier */
+  baseFee: number;
+  /** Percentage of card's ungraded market value added before rarity multiplier (e.g. 15 = 15%) */
+  marketValueFeePct: number;
+  /** Currency ID used for grading fees (defaults to first world currency) */
+  currencyId?: string;
+  /** Whether holding an ungraded card over time deteriorates its expected grade */
+  deteriorationEnabled: boolean;
+  /** Hours held ungraded per 1 grade step of deterioration */
+  deteriorationIntervalHours: number;
+  /** Maximum number of tier steps a card can lose to age deterioration */
+  maxDeteriorationSteps: number;
+  /** Ordered from lowest grade to highest grade */
+  tiers: GradingTierDef[];
+}
+
 export interface WorldSettings {
   featureToggles: FeatureToggles;
   rarities: RarityDef[];
@@ -350,6 +391,7 @@ export interface WorldSettings {
   currencies: CurrencyDef[];
   championConfig: ChampionConfig;
   marketConfig?: MarketConfig;
+  gradingConfig?: GradingConfig;
   presentation?: AppPresentationConfig;
   cardAppearance?: CardAppearanceConfig;
 }

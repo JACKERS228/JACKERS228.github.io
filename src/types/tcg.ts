@@ -1,7 +1,19 @@
 import type { ImageRef } from './media';
 import type { BattleRuleset } from './battle';
 
-export type CardKind = 'character' | 'pet' | 'equipment';
+export type CardKind = 'character' | 'pet' | 'equipment' | 'instant';
+
+export interface CardGradeRecord {
+  tierId: string;
+  gradeNumber: number;
+  label: string;
+  shortLabel: string;
+  color: string;
+  valueMultiplier: number;
+  gradedAt: number;
+  certNumber: string;
+  year?: number;
+}
 
 export interface PackSlotRule {
   id: string;
@@ -12,6 +24,7 @@ export interface PackSlotRule {
   allowCharacters?: boolean;
   allowPets?: boolean;
   allowEquipment?: boolean;
+  allowInstants?: boolean;
 }
 
 export type Object3DWrapPattern = 'solid' | 'stripes' | 'foil_grid' | 'metallic' | 'custom_image';
@@ -41,6 +54,7 @@ export interface BoosterPackDef {
   explicitCardIds: string[];
   includeStandalonePets: boolean;
   includeStandaloneEquipment: boolean;
+  includeStandaloneInstants?: boolean;
   rarityWeights: Record<string, number>;
   slotRules: PackSlotRule[];
   rollVariations: boolean;
@@ -78,6 +92,7 @@ export interface CollectionEntry {
   setId?: string;
   promoStatBoosts?: Record<string, number>;
   promoLabel?: string;
+  grade?: CardGradeRecord;
   quantity: number;
   obtainedFromPacks: number;
   obtainedDirect: number;
@@ -147,6 +162,7 @@ export interface MarketAssetSpec {
   setId?: string;
   promoStatBoosts?: Record<string, number>;
   promoLabel?: string;
+  grade?: CardGradeRecord;
   packId?: string;
   boxId?: string;
   bundleTitle?: string;
@@ -184,6 +200,7 @@ export interface MarketListing {
   setId?: string;
   promoStatBoosts?: Record<string, number>;
   promoLabel?: string;
+  grade?: CardGradeRecord;
   packId?: string;
   boxId?: string;
   bundleTitle?: string;

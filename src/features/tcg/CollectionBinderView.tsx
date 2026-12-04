@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Award,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -16,13 +17,15 @@ import {
 } from 'lucide-react';
 import { CardRenderer } from '../../components/cards/CardRenderer';
 import { CardStackWrapper } from '../../components/cards/CardStackWrapper';
+import { GradedCardSlab } from '../../components/cards/GradedCardSlab';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
 import { ArtworkDisplay } from '../../components/media/MediaDisplay';
 import { ImageRefPicker } from '../../components/media/MediaPicker';
+import { calculateGradingCost, computeDeteriorationSteps, getGradingConfig } from '../../engine/gradingEngine';
 import { estimateCardValue } from '../../engine/marketEngine';
 import { useGameStore } from '../../store/useGameStore';
-import type { CardKind, CollectionBinderDef, CollectionEntry } from '../../types';
+import type { CardGradeRecord, CardKind, CollectionBinderDef, CollectionEntry } from '../../types';
 import { makeId } from '../../utils/id';
 
 export const CollectionBinderView: React.FC = () => {
@@ -30,6 +33,7 @@ export const CollectionBinderView: React.FC = () => {
     activeWorld,
     addDirectToCollection,
     setCollectionQuantity,
+    gradeCollectionCard,
     upsertBinder,
     deleteBinder,
   } = useGameStore();
@@ -40,6 +44,16 @@ export const CollectionBinderView: React.FC = () => {
   const [editingBinderId, setEditingBinderId] = useState<string | null>(null);
   const [pickingSlotIndex, setPickingSlotIndex] = useState<number | null>(null);
   const [inspectedCard, setInspectedCard] = useState<{ entry: CollectionEntry; slotIdx?: number } | null>(null);
+  const [gradingFeedback, setGradingFeedback] = useState<{
+    error?: string;
+    result?: {
+      gradedEntry: CollectionEntry;
+      grade: CardGradeRecord;
+      costPaid: number;
+      currencyId: string;
+      deteriorationSteps: number;
+    };
+  } | null>(null);
 
   // All Cards filter state
   const [search, setSearch] = useState('');
@@ -54,6 +68,7 @@ export const CollectionBinderView: React.FC = () => {
   const resolveEntity = (kind: CardKind, entityId: string) => {
     if (kind === 'character') return studio.cards.find((c) => c.id === entityId);
     if (kind === 'pet') return studio.pets.find((p) => p.id === entityId);
+    if (kind === 'instant') return (studio.instants ?? []).find((i) => i.id === entityId);
     return studio.equipment.find((e) => e.id === entityId);
   };
 
@@ -135,20 +150,41 @@ export const CollectionBinderView: React.FC = () => {
                 return (
                   <div key={slotIdx} className="relative group flex flex-col items-center p-1.5">
                     <div className="w-full min-h-[275px] rounded-xl bg-slate-950/90 border border-slate-700/80 p-2 flex items-stretch justify-center relative">
-                      <CardStackWrapper count={entry.quantity} accentColor={rarColor} fullSize>
-                        <CardRenderer
+                      {entry.grade ? (
+                        <GradedCardSlab
                           world={activeWorld}
                           kind={entry.cardKind}
                           entity={entity}
+                          grade={entry.grade}
                           variationId={entry.variationId}
                           setIdOverride={entry.setId}
                           promoStatBoosts={entry.promoStatBoosts}
                           promoLabel={entry.promoLabel}
-                          quantityBadge={entry.quantity}
-                          size="fill"
-                          onClick={() => setInspectedCard({ entry, slotIdx })}
+                          size="sm"
+                          onClick={() => {
+                            setGradingFeedback(null);
+                            setInspectedCard({ entry, slotIdx });
+                          }}
                         />
-                      </CardStackWrapper>
+                      ) : (
+                        <CardStackWrapper count={entry.quantity} accentColor={rarColor} fullSize>
+                          <CardRenderer
+                            world={activeWorld}
+                            kind={entry.cardKind}
+                            entity={entity}
+                            variationId={entry.variationId}
+                            setIdOverride={entry.setId}
+                            promoStatBoosts={entry.promoStatBoosts}
+                            promoLabel={entry.promoLabel}
+                            quantityBadge={entry.quantity}
+                            size="fill"
+                            onClick={() => {
+                              setGradingFeedback(null);
+                              setInspectedCard({ entry, slotIdx });
+                            }}
+                          />
+                        </CardStackWrapper>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -496,6 +532,7 @@ export const CollectionBinderView: React.FC = () => {
               <option value="character">Characters</option>
               <option value="pet">Companions</option>
               <option value="equipment">Equipment</option>
+              <option value="instant">Instants</option>
             </select>
             {settings.featureToggles.rarities && (
               <select
@@ -519,20 +556,41 @@ export const CollectionBinderView: React.FC = () => {
                 settings.rarities.find((r) => r.id === entity.rarityId)?.color ?? '#38bdf8';
               return (
                 <div key={entry.id} className="flex flex-col items-center gap-2">
-                  <CardStackWrapper count={entry.quantity} accentColor={rarColor}>
-                    <CardRenderer
+                  {entry.grade ? (
+                    <GradedCardSlab
                       world={activeWorld}
                       kind={entry.cardKind}
                       entity={entity}
+                      grade={entry.grade}
                       variationId={entry.variationId}
                       setIdOverride={entry.setId}
                       promoStatBoosts={entry.promoStatBoosts}
                       promoLabel={entry.promoLabel}
-                      quantityBadge={entry.quantity}
                       size="sm"
-                      onClick={() => setInspectedCard({ entry })}
+                      onClick={() => {
+                        setGradingFeedback(null);
+                        setInspectedCard({ entry });
+                      }}
                     />
-                  </CardStackWrapper>
+                  ) : (
+                    <CardStackWrapper count={entry.quantity} accentColor={rarColor}>
+                      <CardRenderer
+                        world={activeWorld}
+                        kind={entry.cardKind}
+                        entity={entity}
+                        variationId={entry.variationId}
+                        setIdOverride={entry.setId}
+                        promoStatBoosts={entry.promoStatBoosts}
+                        promoLabel={entry.promoLabel}
+                        quantityBadge={entry.quantity}
+                        size="sm"
+                        onClick={() => {
+                          setGradingFeedback(null);
+                          setInspectedCard({ entry });
+                        }}
+                      />
+                    </CardStackWrapper>
+                  )}
                   {settings.featureToggles.sandboxFreeMode ? (
                     <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
                       <button
@@ -686,6 +744,13 @@ export const CollectionBinderView: React.FC = () => {
                 ...studio.equipment
                   .filter((e) => e.usableAsTcgCard)
                   .map((e) => ({ kind: 'equipment' as const, id: e.id, name: e.name, sub: 'Equipment', setId: e.setId })),
+                ...(studio.instants ?? []).map((ins) => ({
+                  kind: 'instant' as const,
+                  id: ins.id,
+                  name: ins.name,
+                  sub: ins.instantMode === 'trap' ? 'Instant (Trap)' : 'Instant (Spell)',
+                  setId: ins.setId,
+                })),
               ].map((item) => (
                 <div
                   key={`${item.kind}_${item.id}`}
@@ -718,35 +783,72 @@ export const CollectionBinderView: React.FC = () => {
         </div>
       )}
 
-      {/* Card Detail Inspector Modal */}
+      {/* Card Detail Inspector & Card Grading Center Modal */}
       {inspectedCard && (() => {
-        const { entry, slotIdx } = inspectedCard;
-        const entity = resolveEntity(entry.cardKind, entry.entityId);
+        const latestEntry =
+          tcg.collection.find((e) => e.id === inspectedCard.entry.id) ?? inspectedCard.entry;
+        const { slotIdx } = inspectedCard;
+        const entity = resolveEntity(latestEntry.cardKind, latestEntry.entityId);
         if (!entity) return null;
         const rar = settings.rarities.find((r) => r.id === entity.rarityId);
-        const varDef = settings.variations.find((v) => v.id === entry.variationId);
+        const varDef = settings.variations.find((v) => v.id === latestEntry.variationId);
         const estValue = estimateCardValue(
-          entry.cardKind,
-          entry.entityId,
-          entry.variationId,
+          latestEntry.cardKind,
+          latestEntry.entityId,
+          latestEntry.variationId,
           activeWorld,
-          entry.promoStatBoosts
+          latestEntry.promoStatBoosts,
+          latestEntry.grade
         );
         const primaryCurrency = settings.currencies[0];
+        const gradingCfg = getGradingConfig(activeWorld);
+        const ungradedVal = estimateCardValue(
+          latestEntry.cardKind,
+          latestEntry.entityId,
+          latestEntry.variationId,
+          activeWorld,
+          latestEntry.promoStatBoosts
+        );
+        const gradeCost = calculateGradingCost(
+          latestEntry.cardKind,
+          latestEntry.entityId,
+          ungradedVal,
+          activeWorld
+        );
+        const gradeCurrency =
+          settings.currencies.find((c) => c.id === gradeCost.currencyId) ?? primaryCurrency;
+        const detSteps = computeDeteriorationSteps(latestEntry.firstObtainedAt, gradingCfg);
 
         return (
           <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-            <div className="w-full max-w-2xl rounded-2xl bg-[#131826] border border-slate-700 p-5 md:p-6 shadow-2xl space-y-4">
+            <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[#131826] border border-slate-700 p-5 md:p-6 shadow-2xl space-y-4">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div>
-                  <h3 className="text-lg font-bold text-slate-100">{entity.name}</h3>
+                  <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2">
+                    {entity.name}
+                    {latestEntry.grade && (
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[11px] font-black border"
+                        style={{
+                          color: latestEntry.grade.color,
+                          borderColor: latestEntry.grade.color,
+                          backgroundColor: `${latestEntry.grade.color}22`,
+                        }}
+                      >
+                        {latestEntry.grade.shortLabel} {latestEntry.grade.gradeNumber}
+                      </span>
+                    )}
+                  </h3>
                   <p className="text-xs text-slate-400">
-                    {rar?.name ?? 'Card'} • {varDef?.name ?? 'Standard'} • {entry.quantity} owned
+                    {rar?.name ?? 'Card'} • {varDef?.name ?? 'Standard'} • {latestEntry.quantity} owned
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setInspectedCard(null)}
+                  onClick={() => {
+                    setGradingFeedback(null);
+                    setInspectedCard(null);
+                  }}
                   className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
                 >
                   <X size={16} />
@@ -755,27 +857,131 @@ export const CollectionBinderView: React.FC = () => {
 
               <div className="flex flex-col sm:flex-row gap-5 items-center sm:items-start">
                 <div className="shrink-0">
-                  <CardRenderer
-                    world={activeWorld}
-                    kind={entry.cardKind}
-                    entity={entity}
-                    variationId={entry.variationId}
-                    setIdOverride={entry.setId}
-                    promoStatBoosts={entry.promoStatBoosts}
-                    promoLabel={entry.promoLabel}
-                    quantityBadge={entry.quantity}
-                    size="lg"
-                  />
+                  {latestEntry.grade ? (
+                    <GradedCardSlab
+                      world={activeWorld}
+                      kind={latestEntry.cardKind}
+                      entity={entity}
+                      grade={latestEntry.grade}
+                      variationId={latestEntry.variationId}
+                      setIdOverride={latestEntry.setId}
+                      promoStatBoosts={latestEntry.promoStatBoosts}
+                      promoLabel={latestEntry.promoLabel}
+                      size="md"
+                    />
+                  ) : (
+                    <CardRenderer
+                      world={activeWorld}
+                      kind={latestEntry.cardKind}
+                      entity={entity}
+                      variationId={latestEntry.variationId}
+                      setIdOverride={latestEntry.setId}
+                      promoStatBoosts={latestEntry.promoStatBoosts}
+                      promoLabel={latestEntry.promoLabel}
+                      quantityBadge={latestEntry.quantity}
+                      size="lg"
+                    />
+                  )}
                 </div>
 
                 <div className="flex-1 space-y-3 text-xs w-full">
                   <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between">
-                    <span className="text-amber-200 font-semibold">Est. Market Value</span>
+                    <span className="text-amber-200 font-semibold">
+                      {latestEntry.grade ? 'Graded Slab Est. Value' : 'Est. Market Value'}
+                    </span>
                     <span className="text-base font-extrabold text-amber-300 inline-flex items-center gap-1.5">
                       <CurrencyIcon currency={primaryCurrency} size={14} />
                       {estValue} {primaryCurrency?.name ?? 'Coins'}
                     </span>
                   </div>
+
+                  {/* Card Grading Submission / Slab Info */}
+                  {gradingCfg.enabled && !latestEntry.grade && latestEntry.quantity > 0 && (
+                    <div className="p-3.5 rounded-xl bg-sky-950/30 border border-sky-500/35 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-sky-200 inline-flex items-center gap-1.5">
+                          <Award size={14} className="text-amber-400" /> Official Card Grading
+                        </span>
+                        <span className="text-[11px] font-extrabold text-amber-300 inline-flex items-center gap-1">
+                          <CurrencyIcon currency={gradeCurrency} size={11} />
+                          {settings.featureToggles.sandboxFreeMode ? 'Free (Sandbox)' : `${gradeCost.totalCost} ${gradeCurrency?.shortLabel ?? 'Coins'}`}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 leading-relaxed">
+                        Encase 1 copy in a certified protective slab with an assigned grade (boosts market &amp; auction value).
+                        Fee: ({gradeCost.baseFee} base + {gradeCost.marketFee} market%) × {gradeCost.rarityMultiplier}× rarity.
+                      </p>
+                      {gradingCfg.deteriorationEnabled && (
+                        <div className="text-[10px] text-slate-400">
+                          Condition status:{' '}
+                          <strong className={detSteps > 0 ? 'text-amber-300' : 'text-emerald-300'}>
+                            {detSteps > 0
+                              ? `Aged ungraded (-${detSteps} grade step${detSteps > 1 ? 's' : ''})`
+                              : 'Pack-Fresh (0 deterioration)'}
+                          </strong>
+                        </div>
+                      )}
+                      {gradingFeedback?.error && (
+                        <div className="text-[11px] text-rose-300 font-semibold">{gradingFeedback.error}</div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = gradeCollectionCard(latestEntry.id);
+                          if (!res.ok) {
+                            setGradingFeedback({ error: res.error });
+                            return;
+                          }
+                          if (res.gradedEntry && res.grade) {
+                            setGradingFeedback({
+                              result: {
+                                gradedEntry: res.gradedEntry,
+                                grade: res.grade,
+                                costPaid: res.costPaid ?? 0,
+                                currencyId: res.currencyId ?? gradeCost.currencyId,
+                                deteriorationSteps: res.deteriorationSteps ?? 0,
+                              },
+                            });
+                            setInspectedCard({ entry: res.gradedEntry });
+                          }
+                        }}
+                        className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow"
+                      >
+                        <Award size={14} /> Grade 1 Copy Now
+                      </button>
+                    </div>
+                  )}
+
+                  {gradingFeedback?.result && (
+                    <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40 space-y-1 text-emerald-200">
+                      <div className="font-black text-xs">
+                        Grading Complete: {gradingFeedback.result.grade.label} ({gradingFeedback.result.grade.gradeNumber})!
+                      </div>
+                      <div className="text-[11px]">
+                        Cert #{gradingFeedback.result.grade.certNumber} • Value Multiplier:{' '}
+                        <strong>{gradingFeedback.result.grade.valueMultiplier}×</strong>
+                        {gradingFeedback.result.deteriorationSteps > 0
+                          ? ` • Age wear: -${gradingFeedback.result.deteriorationSteps} step(s)`
+                          : ''}
+                      </div>
+                    </div>
+                  )}
+
+                  {latestEntry.grade && (
+                    <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+                      <div className="font-bold text-amber-300 inline-flex items-center gap-1.5">
+                        <Award size={13} /> Certification Details
+                      </div>
+                      <div className="text-slate-300">
+                        Grade: <strong style={{ color: latestEntry.grade.color }}>{latestEntry.grade.label} ({latestEntry.grade.gradeNumber})</strong>
+                        {' • '}Cert #{latestEntry.grade.certNumber}
+                        {latestEntry.grade.year ? ` • Year ${latestEntry.grade.year}` : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Multiplier: {latestEntry.grade.valueMultiplier}× market value — list this graded slab in Market / Auction House for premium offers!
+                      </div>
+                    </div>
+                  )}
 
                   <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
                     <div className="font-bold text-slate-300">Lore &amp; Notes</div>
@@ -799,6 +1005,7 @@ export const CollectionBinderView: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setPocketEntry(openBinder, slotIdx, '');
+                          setGradingFeedback(null);
                           setInspectedCard(null);
                         }}
                         className="px-3.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-xs font-semibold text-rose-200"
@@ -808,7 +1015,10 @@ export const CollectionBinderView: React.FC = () => {
                     )}
                     <button
                       type="button"
-                      onClick={() => setInspectedCard(null)}
+                      onClick={() => {
+                        setGradingFeedback(null);
+                        setInspectedCard(null);
+                      }}
                       className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
                     >
                       Close

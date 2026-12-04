@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Box, Package, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { Box, Copy, Package, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { CardRenderer } from '../../components/cards/CardRenderer';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
@@ -11,7 +11,7 @@ import { estimateBoxSetValue } from '../../engine/marketEngine';
 import { getActiveProfile } from '../../engine/profileEconomy';
 import { useGameStore } from '../../store/useGameStore';
 import type { BoxSetDef, CardKind } from '../../types';
-import { makeId } from '../../utils/id';
+import { deepClone, makeId } from '../../utils/id';
 
 export const BoxSetDesignerView: React.FC = () => {
   const { activeWorld, upsertBoxSet, deleteBoxSet, addProfileBoxes } = useGameStore();
@@ -48,11 +48,23 @@ export const BoxSetDesignerView: React.FC = () => {
     setEditingId(created.id);
   };
 
+  const handleDuplicateBox = (source: BoxSetDef) => {
+    const copy: BoxSetDef = {
+      ...deepClone(source),
+      id: makeId('box'),
+      name: `${source.name} (Copy)`,
+      createdAt: Date.now(),
+    };
+    upsertBoxSet(copy);
+    setEditingId(copy.id);
+  };
+
   const patch = (p: Partial<BoxSetDef>) => current && upsertBoxSet({ ...current, ...p });
 
   const resolveEntity = (kind: CardKind, entityId: string) => {
     if (kind === 'character') return studio.cards.find((c) => c.id === entityId);
     if (kind === 'pet') return studio.pets.find((p) => p.id === entityId);
+    if (kind === 'instant') return (studio.instants ?? []).find((i) => i.id === entityId);
     return studio.equipment.find((e) => e.id === entityId);
   };
 
@@ -85,11 +97,7 @@ export const BoxSetDesignerView: React.FC = () => {
           const owned = activeProfile.boxInventory[box.id] ?? 0;
 
           const promoEntity = box.featuredPromo
-            ? box.featuredPromo.cardKind === 'character'
-              ? studio.cards.find((c) => c.id === box.featuredPromo!.entityId)
-              : box.featuredPromo.cardKind === 'pet'
-                ? studio.pets.find((p) => p.id === box.featuredPromo!.entityId)
-                : studio.equipment.find((eq) => eq.id === box.featuredPromo!.entityId)
+            ? resolveEntity(box.featuredPromo.cardKind, box.featuredPromo.entityId)
             : undefined;
           const promoPreview =
             box.featuredPromo && promoEntity ? (
@@ -256,6 +264,14 @@ export const BoxSetDesignerView: React.FC = () => {
                 )}
                 <button
                   type="button"
+                  onClick={() => handleDuplicateBox(current)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 inline-flex items-center gap-1"
+                  title="Duplicate Collector Box Set"
+                >
+                  <Copy size={13} /> Duplicate
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     deleteBoxSet(current.id);
                     setEditingId(null);
@@ -369,7 +385,9 @@ export const BoxSetDesignerView: React.FC = () => {
                                 ? studio.cards[0]?.id
                                 : kind === 'pet'
                                   ? studio.pets.find((p) => p.usableAsTcgCard)?.id
-                                  : studio.equipment.find((eq) => eq.usableAsTcgCard)?.id;
+                                  : kind === 'instant'
+                                    ? (studio.instants ?? [])[0]?.id
+                                    : studio.equipment.find((eq) => eq.usableAsTcgCard)?.id;
                             patch({
                               featuredPromo: {
                                 ...current.featuredPromo!,
@@ -383,6 +401,7 @@ export const BoxSetDesignerView: React.FC = () => {
                           <option value="character">Character Card</option>
                           <option value="pet">Companion</option>
                           <option value="equipment">Equipment</option>
+                          <option value="instant">Instant</option>
                         </select>
                       </div>
 
@@ -401,7 +420,9 @@ export const BoxSetDesignerView: React.FC = () => {
                             ? studio.cards
                             : current.featuredPromo.cardKind === 'pet'
                               ? studio.pets.filter((p) => p.usableAsTcgCard)
-                              : studio.equipment.filter((eq) => eq.usableAsTcgCard)
+                              : current.featuredPromo.cardKind === 'instant'
+                                ? (studio.instants ?? [])
+                                : studio.equipment.filter((eq) => eq.usableAsTcgCard)
                           ).map((item) => (
                             <option key={item.id} value={item.id}>{item.name}</option>
                           ))}

@@ -1,4 +1,5 @@
 import type { IconRef, ImageRef } from './media';
+import type { CardKind } from './tcg';
 
 export type AbilityTrigger =
   | 'on_play'
@@ -10,7 +11,9 @@ export type AbilityTrigger =
   | 'activated'
   | 'passive'
   | 'on_evolve'
-  | 'on_equip';
+  | 'on_equip'
+  | 'on_synergy_trigger'
+  | 'on_card_type_played';
 
 export type AbilityTarget =
   | 'self'
@@ -38,7 +41,8 @@ export type EffectType =
   | 'trigger_evolve'
   | 'revive_from_graveyard'
   | 'search_deck_discard'
-  | 'search_deck_play';
+  | 'search_deck_play'
+  | 'play_card_from_hand';
 
 export interface AbilityEffect {
   id: string;
@@ -54,6 +58,8 @@ export interface AbilityEffect {
   deckSource?: 'self' | 'opponent';
   reviveDestination?: 'board' | 'hand';
   forcePlaySide?: 'caster' | 'owner';
+  /** Card type filter for play_card_from_hand effect */
+  playCardType?: CardKind | 'any';
   tokenName?: string;
   tokenHp?: number;
   tokenAtk?: number;
@@ -109,6 +115,8 @@ export interface AbilityDef {
   description: string;
   manualDescription?: boolean;
   trigger: AbilityTrigger;
+  /** Optional card type filter when trigger === 'on_card_type_played' */
+  triggerCardType?: CardKind | 'any';
   resourceCosts: Record<string, number>;
   cooldownTurns: number;
   condition: AbilityCondition;
@@ -186,8 +194,73 @@ export interface EquipmentDef {
   createdAt: number;
 }
 
+export type InstantMode = 'immediate' | 'trap';
+
+export type InstantTrapTrigger =
+  | 'turn_delay'
+  | 'opponent_attack'
+  | 'opponent_play_card'
+  | 'friendly_unit_damaged'
+  | 'friendly_unit_defeated';
+
+export interface InstantDef {
+  id: string;
+  name: string;
+  subtitle?: string;
+  image?: ImageRef;
+  lore: string;
+  rarityId: string;
+  setId?: string;
+  playCosts: Record<string, number>;
+  /** 'immediate' resolves right away like an MTG spell; 'trap' stays face-down until its condition/delay fires */
+  instantMode: InstantMode;
+  /** Number of turn changes before a 'turn_delay' trap fires (default 2) */
+  trapDelayTurns?: number;
+  /** Condition that springs a hidden trap instant */
+  trapTrigger?: InstantTrapTrigger;
+  abilities: AbilityDef[];
+  showTypeIcon?: boolean;
+  typeIconOverride?: IconRef;
+  tags: string[];
+  createdAt: number;
+}
+
+export interface SynergyCardRequirement {
+  cardKind: CardKind;
+  entityId: string;
+  minCount?: number;
+}
+
+export interface SynergyDef {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon?: IconRef;
+  /** Cards that must be present together to complete the synergy */
+  requiredCards: SynergyCardRequirement[];
+  /** Where required cards are checked during TCG battles */
+  matchZone: 'board' | 'hand' | 'board_or_hand';
+  /** Automatic fires as soon as all required cards are present; activated adds a trigger button when ready */
+  triggerMode: 'automatic' | 'activated';
+  /** If true (default), can only fire once per side per match */
+  triggerOncePerMatch?: boolean;
+  /** Exodia-style instant victory when triggered */
+  autoWin?: boolean;
+  /** Abilities executed when this synergy triggers */
+  abilities: AbilityDef[];
+  visualEffect?: {
+    color: string;
+    secondaryColor?: string;
+    label?: string;
+  };
+  createdAt: number;
+}
+
 export interface StudioState {
   cards: CharacterCard[];
   pets: PetDef[];
   equipment: EquipmentDef[];
+  instants: InstantDef[];
+  synergies: SynergyDef[];
 }

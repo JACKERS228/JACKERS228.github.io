@@ -1,10 +1,10 @@
-import type { AbilityDef, CharacterCard, EquipmentDef, PetDef, WorldData, WorldSettings } from '../types';
+import type { AbilityDef, CardKind, CharacterCard, EquipmentDef, InstantDef, PetDef, WorldData, WorldSettings } from '../types';
 
 export type CardBalanceStatus = 'balanced' | 'strong' | 'overpowered' | 'underpowered';
 
 export interface CardBalanceReport {
   cardId: string;
-  cardKind: 'character' | 'pet' | 'equipment';
+  cardKind: CardKind;
   cardName: string;
   rarityId: string;
   rarityName: string;
@@ -80,6 +80,9 @@ function scoreAbilityImpact(ab: AbilityDef): number {
       case 'search_deck_play':
         score += Math.max(1, eff.amount) * 22;
         break;
+      case 'play_card_from_hand':
+        score += Math.max(1, eff.amount) * 20;
+        break;
       default:
         score += 6;
     }
@@ -88,8 +91,16 @@ function scoreAbilityImpact(ab: AbilityDef): number {
     const abCost = Object.values(ab.resourceCosts).reduce((s, v) => s + Math.max(0, v), 0);
     if (abCost <= 1) score *= 1.25;
   }
-  if (ab.trigger === 'turn_start' || ab.trigger === 'turn_end' || ab.trigger === 'on_attack') {
+  if (
+    ab.trigger === 'turn_start' ||
+    ab.trigger === 'turn_end' ||
+    ab.trigger === 'on_attack' ||
+    ab.trigger === 'on_card_type_played'
+  ) {
     score *= 1.15;
+  }
+  if (ab.trigger === 'on_synergy_trigger') {
+    score *= 1.1;
   }
   return Math.max(0, score);
 }
@@ -128,6 +139,16 @@ export function computeCardPowerScore(card: CharacterCard, settings: WorldSettin
     if (cls?.abilities && cls.abilities.length > 0) {
       for (const cab of cls.abilities) {
         if (!allAbilities.some((a) => a.id === cab.id)) allAbilities.push(cab);
+      }
+    }
+  }
+
+  // Race shared abilities
+  if (settings.featureToggles.races && card.raceId) {
+    const race = settings.races.find((r) => r.id === card.raceId);
+    if (race?.abilities && race.abilities.length > 0) {
+      for (const rab of race.abilities) {
+        if (!allAbilities.some((a) => a.id === rab.id)) allAbilities.push(rab);
       }
     }
   }
@@ -195,9 +216,29 @@ export function computeEquipmentPowerScore(eq: EquipmentDef, settings: WorldSett
   };
 }
 
+export function computeInstantPowerScore(instant: InstantDef): {
+  statScore: number;
+  abilityScore: number;
+  powerScore: number;
+  costTotal: number;
+} {
+  // Instants have no persistent body; traps get a small flexibility/ambush bonus
+  const baseAbilityScore = instant.abilities.reduce((s, ab) => s + scoreAbilityImpact(ab), 0);
+  const modeMult = instant.instantMode === 'trap' ? 1.08 : 1.0;
+  const abilityScore = baseAbilityScore * modeMult;
+  const costTotal = Object.values(instant.playCosts).reduce((s, v) => s + Math.max(0, v), 0);
+  const rawPower = Math.max(1, Math.round(abilityScore));
+  return {
+    statScore: 0,
+    abilityScore: Math.round(abilityScore),
+    powerScore: rawPower,
+    costTotal,
+  };
+}
+
 interface RawBalanceEntry {
   cardId: string;
-  cardKind: 'character' | 'pet' | 'equipment';
+  cardKind: CardKind;
   cardName: string;
   rarityId: string;
   abilities: AbilityDef[];
@@ -207,12 +248,12 @@ interface RawBalanceEntry {
 }
 
 /**
- * Evaluates all Character Cards, playable Companions, and playable Equipment in a world
+ * Evaluates all Character Cards, playable Companions, playable Equipment, and Instants in a world
  * against both the overall roster and peers of the same rarity.
  * Self-sacrificing units (abilities with destroy targeting self) are exempt from overpowered warnings.
  */
 export function analyzeCardBalance(world: WorldData): WorldBalanceReport {
-  const { cards, pets, equipment } = world.studio;
+  const { cards, pets, equipment, instants = [] } = world.studio;
   const { settings } = world;
 
   const rawEntries: RawBalanceEntry[] = [];
@@ -222,7 +263,10 @@ export function analyzeCardBalance(world: WorldData): WorldBalanceReport {
     const cls = settings.featureToggles.classes && card.classId
       ? settings.classes.find((c) => c.id === card.classId)
       : undefined;
-    const combinedAbilities = [...card.abilities, ...(cls?.abilities ?? [])];
+    const race = settings.featureToggles.races && card.raceId
+      ? settings.races.find((r) => r.id === card.raceId)
+      : undefined;
+    const combinedAbilities = [...card.abilities, ...(cls?.abilities ?? []), ...(race?.abilities ?? [])];
     const eff = Math.round((metrics.powerScore / Math.max(1, metrics.costTotal)) * 10) / 10;
     rawEntries.push({
       cardId: card.id,
@@ -254,6 +298,23 @@ export function analyzeCardBalance(world: WorldData): WorldBalanceReport {
     }
   }
 
+  if (settings.featureToggles.instants !== false) {
+    for (const inst of instants) {
+      const metrics = computeInstantPowerScore(inst);
+      const eff = Math.round((metrics.powerScore / Math.max(1, metrics.costTotal)) * 10) / 10;
+      rawEntries.push({
+        cardId: inst.id,
+        cardKind: 'instant',
+        cardName: inst.name,
+        rarityId: inst.rarityId,
+        abilities: inst.abilities,
+        powerScore: metrics.powerScore,
+        costTotal: metrics.costTotal,
+        efficiencyScore: eff,
+      });
+    }
+  }
+
   if (settings.featureToggles.equipment) {
     for (const eq of equipment) {
       if (!eq.usableAsTcgCard) continue;
@@ -265,6 +326,23 @@ export function analyzeCardBalance(world: WorldData): WorldBalanceReport {
         cardName: eq.name,
         rarityId: eq.rarityId,
         abilities: eq.abilities,
+        powerScore: metrics.powerScore,
+        costTotal: metrics.costTotal,
+        efficiencyScore: eff,
+      });
+    }
+  }
+
+  if (settings.featureToggles.instants !== false) {
+    for (const inst of instants) {
+      const metrics = computeInstantPowerScore(inst);
+      const eff = Math.round((metrics.powerScore / Math.max(1, metrics.costTotal)) * 10) / 10;
+      rawEntries.push({
+        cardId: inst.id,
+        cardKind: 'instant',
+        cardName: inst.name,
+        rarityId: inst.rarityId,
+        abilities: inst.abilities,
         powerScore: metrics.powerScore,
         costTotal: metrics.costTotal,
         efficiencyScore: eff,

@@ -57,6 +57,18 @@ export function buildPackPool(
     }
   }
 
+  if (pack.includeStandaloneInstants !== false) {
+    for (const inst of studio.instants ?? []) {
+      candidates.push({
+        cardKind: 'instant',
+        entityId: inst.id,
+        rarityId: inst.rarityId,
+        setId: inst.setId,
+        tags: inst.tags,
+      });
+    }
+  }
+
   if (pack.poolMode === 'explicit') {
     const allowed = new Set(pack.explicitCardIds);
     return candidates.filter((c) => allowed.has(c.entityId));
@@ -183,6 +195,7 @@ export function openBoosterPack(
         if (c.cardKind === 'character' && rule.allowCharacters === false) return false;
         if (c.cardKind === 'pet' && rule.allowPets === false) return false;
         if (c.cardKind === 'equipment' && rule.allowEquipment === false) return false;
+        if (c.cardKind === 'instant' && rule.allowInstants === false) return false;
         return true;
       });
       const activePool = slotPool.length > 0 ? slotPool : fullPool;
@@ -316,6 +329,11 @@ export function calculateSetCompletion(
       pushUnique({ cardKind: 'equipment', entityId: e.id, name: e.name, rarityId: e.rarityId, defaultSetId: e.setId });
     }
   }
+  for (const ins of studio.instants ?? []) {
+    if (ins.setId === setId) {
+      pushUnique({ cardKind: 'instant', entityId: ins.id, name: ins.name, rarityId: ins.rarityId, defaultSetId: ins.setId });
+    }
+  }
 
   // Include cards eligible inside any Booster Pack assigned to this Set (since pack overrides their set on pull)
   for (const pack of boosterPacks) {
@@ -326,7 +344,9 @@ export function calculateSetCompletion(
           ? studio.cards.find((c) => c.id === cand.entityId)
           : cand.cardKind === 'pet'
             ? studio.pets.find((p) => p.id === cand.entityId)
-            : studio.equipment.find((e) => e.id === cand.entityId);
+            : cand.cardKind === 'instant'
+              ? (studio.instants ?? []).find((ins) => ins.id === cand.entityId)
+              : studio.equipment.find((e) => e.id === cand.entityId);
       if (!entity) continue;
       pushUnique({
         cardKind: cand.cardKind,

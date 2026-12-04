@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Clock, Crown, Download, Package, Palette, Plus, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Award, ChevronDown, ChevronRight, Clock, Crown, Download, Package, Palette, Plus, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
 import { AbilityBuilder } from '../../components/cards/AbilityBuilder';
 import { CardBackRenderer } from '../../components/cards/CardBackRenderer';
+import { CollapsibleSection } from '../../components/common/CollapsibleSection';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
 import { resolveIconDisplayMode, TaxonomyBadge } from '../../components/common/TaxonomyBadge';
@@ -12,6 +13,8 @@ import {
   DEFAULT_APP_PRESENTATION,
   DEFAULT_CARD_APPEARANCE,
   DEFAULT_CARD_BACK,
+  DEFAULT_GRADING_CONFIG,
+  DEFAULT_GRADING_TIERS,
 } from '../../data/defaultWorld';
 import { exportWorldToZip, importWorldFromZip } from '../../db/exportImport';
 import { getActiveProfile } from '../../engine/profileEconomy';
@@ -24,6 +27,8 @@ import type {
   FeatureToggles,
   FoilStyle,
   FrameTreatment,
+  GradingConfig,
+  GradingTierDef,
   IconDisplayMode,
   StatBattleRole,
   StatDisplayStyle,
@@ -224,6 +229,7 @@ const TOGGLE_GROUPS: Array<{
     items: [
       { key: 'pets', label: 'Companions System', desc: 'Enable Companions as Ecosystem allies/bonds and/or standalone TCG cards.' },
       { key: 'equipment', label: 'Equipment System', desc: 'Enable Equipment gear for Ecosystem characters and/or standalone TCG cards.' },
+      { key: 'instants', label: 'Instants (Spells & Traps)', desc: 'Enable Immediate Spell and Hidden Trap Instant cards across Studio, Packs, Market, and Battles.' },
       { key: 'sets', label: 'Sets / Series', desc: 'Organize cards into collectible Sets and track set completion in TCG Mode.' },
       { key: 'currencies', label: 'Currencies & Pack Shop', desc: 'Enable customizable currencies displayed in TCG Mode to buy Booster Packs and unlock Champion slots.' },
       { key: 'sandboxFreeMode', label: 'Sandbox Free Mode', desc: 'Allow unlimited free Booster Pack opens, free Champion slot unlocks, and Direct Card Adds from Roster.' },
@@ -269,6 +275,7 @@ export const WorldSettingsView: React.FC = () => {
   const [worldDescDraft, setWorldDescDraft] = useState(activeWorld?.description ?? '');
   const [expandedTraitId, setExpandedTraitId] = useState<string | null>(null);
   const [expandedClassId, setExpandedClassId] = useState<string | null>(null);
+  const [expandedRaceId, setExpandedRaceId] = useState<string | null>(null);
 
   if (!activeWorld) return null;
   const { settings } = activeWorld;
@@ -294,13 +301,16 @@ export const WorldSettingsView: React.FC = () => {
           </p>
         </div>
 
-        <div className="space-y-5">
+        <div className="space-y-3">
           {TOGGLE_GROUPS.map((group) => (
-            <div key={group.title} className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-              <h3 className="text-sm font-semibold text-amber-300">{group.title}</h3>
+            <CollapsibleSection
+              key={group.title}
+              title={group.title}
+              badge={<span className="text-[10px] text-slate-400">({group.items.length})</span>}
+            >
               <div className="grid sm:grid-cols-2 gap-3">
                 {group.items.map((item) => {
-                  const enabled = settings.featureToggles[item.key];
+                  const enabled = settings.featureToggles[item.key] ?? true;
                   return (
                     <label
                       key={item.key}
@@ -324,7 +334,7 @@ export const WorldSettingsView: React.FC = () => {
                   );
                 })}
               </div>
-            </div>
+            </CollapsibleSection>
           ))}
         </div>
       </div>
@@ -588,16 +598,10 @@ export const WorldSettingsView: React.FC = () => {
           const uBack = cardApp.universalCardBack;
 
           return (
-            <section className="rounded-xl bg-[#131826] border border-slate-800 p-5 space-y-5">
-              <div>
-                <h3 className="text-sm font-bold text-slate-100 flex items-center gap-1.5">
-                  Card Appearance &amp; Custom Card Back
-                  <InfoTooltip text="Customize card stat container shapes, card type header icons, and the universal or fallback card back." />
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Style bottom stat tiles, toggle/customize card type header icons, and design your card back.
-                </p>
-              </div>
+            <CollapsibleSection
+              title="Card Appearance & Custom Card Back"
+              subtitle="Style bottom stat tiles, toggle/customize card type header icons, and design your card back."
+            >
 
               {/* Bottom Stat Style */}
               <div className="space-y-2">
@@ -635,10 +639,16 @@ export const WorldSettingsView: React.FC = () => {
                       { key: 'character', label: 'Characters' },
                       { key: 'pet', label: 'Companions' },
                       { key: 'equipment', label: 'Equipment' },
+                      { key: 'instant', label: 'Instants' },
                       { key: 'boss', label: 'Bosses' },
                     ] as const
                   ).map((row) => {
-                    const cfg = cardApp.cardTypeIcons[row.key];
+                    const cfg =
+                      cardApp.cardTypeIcons[row.key] ??
+                      DEFAULT_CARD_APPEARANCE.cardTypeIcons[row.key] ?? {
+                        visible: true,
+                        icon: { kind: 'lucide' as const, value: 'Zap' },
+                      };
                     return (
                       <div key={row.key} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 space-y-2">
                         <div className="flex items-center justify-between text-xs">
@@ -792,7 +802,7 @@ export const WorldSettingsView: React.FC = () => {
                   </div>
                 </div>
               </div>
-            </section>
+            </CollapsibleSection>
           );
         })()}
       </div>
@@ -802,13 +812,11 @@ export const WorldSettingsView: React.FC = () => {
   if (activeSubTab === 'rarities') {
     return (
       <div className="max-w-5xl space-y-6">
-        {/* Rarities */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-slate-100">Custom Rarities</h3>
-              <p className="text-xs text-slate-400">Define card tiers, colors, foil shaders, and default booster pack weights.</p>
-            </div>
+        {/* Rarities (collapsible, clean non-crowded 2-row layout) */}
+        <CollapsibleSection
+          title={`Custom Rarities (${settings.rarities.length})`}
+          subtitle="Define card tiers, colors, foil shaders, grading cost multipliers, icons, and booster pack weights."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -823,6 +831,7 @@ export const WorldSettingsView: React.FC = () => {
                       foilStyle: 'shimmer',
                       defaultWeight: 10,
                       statMultiplier: 1.2,
+                      gradingCostMultiplier: 1.5,
                       icon: { kind: 'lucide', value: 'Star' },
                       order: s.rarities.length + 1,
                     },
@@ -833,9 +842,9 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={14} /> Add Rarity
             </button>
-          </div>
-
-          <div className="space-y-2">
+          }
+        >
+          <div className="space-y-3">
             {settings.rarities.map((rar, idx) => {
               const moveRarity = (from: number, to: number) =>
                 updateSettings((s) => ({
@@ -846,25 +855,14 @@ export const WorldSettingsView: React.FC = () => {
                 <div
                   key={rar.id}
                   {...makeDropHandlers('rarities', idx, moveRarity)}
-                  className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-slate-900/70 p-2.5 rounded-lg border border-slate-800"
+                  className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2.5"
                 >
-                  <div className="md:col-span-3 flex items-center gap-1.5">
+                  {/* Row 1: Identity, Foil, Weight, Grading Multiplier & Delete */}
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <ReorderHandle groupKey="rarities" index={idx} total={settings.rarities.length} onMove={moveRarity} />
                     <input
-                      type="text"
-                      value={rar.name}
-                      onChange={(e) =>
-                        updateSettings((s) => ({
-                          ...s,
-                          rarities: s.rarities.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)),
-                        }))
-                      }
-                      className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                    />
-                  </div>
-                  <div className="md:col-span-3 flex items-center gap-1.5">
-                    <input
                       type="color"
+                      title="Rarity Base Color"
                       value={rar.color}
                       onChange={(e) =>
                         updateSettings((s) => ({
@@ -874,6 +872,17 @@ export const WorldSettingsView: React.FC = () => {
                       }
                       className="w-8 h-7 rounded bg-transparent cursor-pointer shrink-0"
                     />
+                    <input
+                      type="text"
+                      value={rar.name}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          rarities: s.rarities.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)),
+                        }))
+                      }
+                      className="w-36 sm:w-44 px-2.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-semibold text-slate-100"
+                    />
                     <select
                       value={rar.foilStyle}
                       onChange={(e) =>
@@ -882,7 +891,7 @@ export const WorldSettingsView: React.FC = () => {
                           rarities: s.rarities.map((r, i) => (i === idx ? { ...r, foilStyle: e.target.value as FoilStyle } : r)),
                         }))
                       }
-                      className="flex-1 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                      className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-200"
                     >
                       <option value="none">No Foil</option>
                       <option value="shimmer">Shimmer</option>
@@ -896,24 +905,64 @@ export const WorldSettingsView: React.FC = () => {
                       <option value="stained_glass">Stained Glass</option>
                       <option value="chromatic_pulse">Chromatic Pulse</option>
                     </select>
-                  </div>
-                  <label className="md:col-span-2 flex items-center gap-1 text-[11px] text-slate-400">
-                    Weight
-                    <input
-                      type="number"
-                      min={0}
-                      value={rar.defaultWeight}
-                      onChange={(e) =>
+                    <label className="flex items-center gap-1 text-[11px] text-slate-400">
+                      <span>Weight</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={rar.defaultWeight}
+                        onChange={(e) =>
+                          updateSettings((s) => ({
+                            ...s,
+                            rarities: s.rarities.map((r, i) => (i === idx ? { ...r, defaultWeight: Number(e.target.value) || 0 } : r)),
+                          }))
+                        }
+                        className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                      />
+                    </label>
+                    <label
+                      className="flex items-center gap-1 text-[11px] text-slate-400"
+                      title="Multiplier applied to Card Grading fees for this rarity"
+                    >
+                      <span>Grade Fee ×</span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0.25}
+                        max={20}
+                        value={rar.gradingCostMultiplier ?? 1}
+                        onChange={(e) =>
+                          updateSettings((s) => ({
+                            ...s,
+                            rarities: s.rarities.map((r, i) =>
+                              i === idx
+                                ? { ...r, gradingCostMultiplier: Math.max(0.25, Number(e.target.value) || 1) }
+                                : r
+                            ),
+                          }))
+                        }
+                        className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-amber-200"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={settings.rarities.length <= 1}
+                      onClick={() =>
                         updateSettings((s) => ({
                           ...s,
-                          rarities: s.rarities.map((r, i) => (i === idx ? { ...r, defaultWeight: Number(e.target.value) || 0 } : r)),
+                          rarities: s.rarities.filter((_, i) => i !== idx),
                         }))
                       }
-                      className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                    />
-                  </label>
-                  <div className="md:col-span-3 flex items-center gap-2 flex-wrap">
-                    <div className="flex-1 min-w-[90px]">
+                      className="ml-auto p-1 text-rose-400 hover:text-rose-300 disabled:opacity-30"
+                      title="Delete Rarity"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+
+                  {/* Row 2: Dedicated non-overlapping Icon, Icon/Label Colors, Display Mode & Live Preview */}
+                  <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800/80">
+                    <div className="min-w-[180px]">
                       <IconRefPicker
                         worldId={worldId}
                         label=""
@@ -927,6 +976,17 @@ export const WorldSettingsView: React.FC = () => {
                         }
                       />
                     </div>
+                    <IconLabelColorPickers
+                      baseColor={rar.color}
+                      iconColor={rar.iconColor}
+                      labelColor={rar.labelColor}
+                      onChange={(patch) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          rarities: s.rarities.map((r, i) => (i === idx ? { ...r, ...patch } : r)),
+                        }))
+                      }
+                    />
                     <IconDisplayModeSelect
                       value={rar.iconDisplayMode}
                       replaceTextWithIcon={rar.replaceTextWithIcon}
@@ -942,44 +1002,33 @@ export const WorldSettingsView: React.FC = () => {
                       }
                       title="Display rarity as Icon + Label, Icon Only, or Label Only"
                     />
-                    <IconLabelColorPickers
-                      baseColor={rar.color}
-                      iconColor={rar.iconColor}
-                      labelColor={rar.labelColor}
-                      onChange={(patch) =>
-                        updateSettings((s) => ({
-                          ...s,
-                          rarities: s.rarities.map((r, i) => (i === idx ? { ...r, ...patch } : r)),
-                        }))
-                      }
-                    />
+                    <span
+                      className="ml-auto px-2 py-0.5 rounded text-[10px] font-bold uppercase border border-white/15"
+                      style={{ backgroundColor: `${rar.color}99`, color: '#ffffff' }}
+                    >
+                      <TaxonomyBadge
+                        icon={rar.icon}
+                        label={rar.name}
+                        iconDisplayMode={rar.iconDisplayMode}
+                        replaceTextWithIcon={rar.replaceTextWithIcon}
+                        color="#ffffff"
+                        iconColor={rar.iconColor ?? '#ffffff'}
+                        labelColor={rar.labelColor ?? '#ffffff'}
+                        iconSize={10}
+                      />
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={settings.rarities.length <= 1}
-                    onClick={() =>
-                      updateSettings((s) => ({
-                        ...s,
-                        rarities: s.rarities.filter((_, i) => i !== idx),
-                      }))
-                    }
-                    className="md:col-span-1 justify-self-end p-1 text-rose-400 hover:text-rose-300 disabled:opacity-30"
-                  >
-                    <Trash2 size={14} />
-                  </button>
                 </div>
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Variations */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-slate-100">Card Variations / Alt Arts</h3>
-              <p className="text-xs text-slate-400">Define Foil, Alt Art, Shadow, Cyber, Relic, or Golden variations with pull odds and stat bonuses.</p>
-            </div>
+        <CollapsibleSection
+          title={`Card Variations / Alt Arts (${settings.variations.length})`}
+          subtitle="Define Foil, Alt Art, Shadow, Cyber, Relic, or Golden variations with pull odds and stat bonuses."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -1003,7 +1052,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={14} /> Add Variation
             </button>
-          </div>
+          }
+        >
 
           <div className="space-y-2">
             {settings.variations.map((v, idx) => {
@@ -1162,7 +1212,7 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
       </div>
     );
   }
@@ -1172,17 +1222,10 @@ export const WorldSettingsView: React.FC = () => {
     return (
       <div className="max-w-5xl space-y-6">
         {/* Custom Stats */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-bold text-slate-100 flex items-center gap-1.5">
-                Custom Stats &amp; Battle Roles
-                <InfoTooltip text="Configure card placement (bottom, top header, or image pane), bottom container shape, icons, and battle engine roles." />
-              </h3>
-              <p className="text-xs text-slate-400">
-                Add any stats, place them at the bottom, top header, or inside the art pane, and assign Battle Roles.
-              </p>
-            </div>
+        <CollapsibleSection
+          title={`Custom Stats & Battle Roles (${settings.stats.length})`}
+          subtitle="Add any stats, place them at the bottom, top header, or inside the art pane, and assign Battle Roles."
+          headerRight={
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-700">
                 <span>Bottom Shape:</span>
@@ -1230,7 +1273,8 @@ export const WorldSettingsView: React.FC = () => {
                 <Plus size={14} /> Add Stat
               </button>
             </div>
-          </div>
+          }
+        >
 
           <div className="space-y-2.5">
             {settings.stats.map((st, idx) => {
@@ -1416,15 +1460,13 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Elements & Advantage Matrix */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-slate-100">Custom Elements &amp; Effectiveness Chart</h3>
-              <p className="text-xs text-slate-400">Customize elements with Lucide, URL, or uploaded icons and set combat multipliers.</p>
-            </div>
+        <CollapsibleSection
+          title={`Custom Elements & Effectiveness Chart (${settings.elements.length})`}
+          subtitle="Customize elements with Lucide, URL, or uploaded icons and set combat multipliers."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -1440,7 +1482,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={14} /> Add Element
             </button>
-          </div>
+          }
+        >
 
           <div className="grid sm:grid-cols-2 gap-2.5">
             {settings.elements.map((el, idx) => {
@@ -1590,7 +1633,7 @@ export const WorldSettingsView: React.FC = () => {
               </table>
             </div>
           )}
-        </section>
+        </CollapsibleSection>
       </div>
     );
   }
@@ -1599,9 +1642,10 @@ export const WorldSettingsView: React.FC = () => {
     return (
       <div className="max-w-5xl space-y-6">
         {/* Classes */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-100">Custom Classes</h3>
+        <CollapsibleSection
+          title={`Custom Classes (${settings.classes.length})`}
+          subtitle="Define character classes, icons, colors, and shared Class Abilities."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -1614,7 +1658,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={13} /> Add Class
             </button>
-          </div>
+          }
+        >
           <div className="space-y-2.5">
             {settings.classes.map((c, idx) => {
               const moveCls = (from: number, to: number) =>
@@ -1741,12 +1786,13 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
-        {/* Races */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-100">Custom Races</h3>
+        {/* Races (collapsible, with Race Abilities) */}
+        <CollapsibleSection
+          title={`Custom Races (${settings.races.length})`}
+          subtitle="Define races, icons, colors, and shared Race Abilities granted to all members."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -1759,108 +1805,141 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={13} /> Add Race
             </button>
-          </div>
-          <div className="space-y-2">
+          }
+        >
+          <div className="space-y-2.5">
             {settings.races.map((r, idx) => {
               const moveRace = (from: number, to: number) =>
                 updateSettings((s) => ({ ...s, races: reorderList(s.races, from, to) }));
+              const isExpanded = expandedRaceId === r.id;
+              const abCount = r.abilities?.length ?? 0;
               return (
                 <div
                   key={r.id}
                   {...makeDropHandlers('races', idx, moveRace)}
-                  className="flex flex-wrap items-center gap-2 bg-slate-900/70 p-2 rounded-lg border border-slate-800"
+                  className="bg-slate-900/70 p-2.5 rounded-lg border border-slate-800 space-y-2"
                 >
-                  <ReorderHandle groupKey="races" index={idx} total={settings.races.length} onMove={moveRace} />
-                <input
-                  type="color"
-                  value={r.color}
-                  onChange={(e) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      races: s.races.map((x, i) => (i === idx ? { ...x, color: e.target.value } : x)),
-                    }))
-                  }
-                  className="w-7 h-7 rounded bg-transparent"
-                />
-                <input
-                  type="text"
-                  value={r.name}
-                  onChange={(e) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      races: s.races.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)),
-                    }))
-                  }
-                  className="w-40 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="Description"
-                  value={r.description}
-                  onChange={(e) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      races: s.races.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)),
-                    }))
-                  }
-                  className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
-                />
-                <IconRefPicker
-                  worldId={worldId}
-                  label=""
-                  value={r.icon}
-                  color={r.iconColor ?? r.color}
-                  onChange={(icon) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      races: s.races.map((x, i) => (i === idx ? { ...x, icon } : x)),
-                    }))
-                  }
-                />
-                <IconLabelColorPickers
-                  baseColor={r.color}
-                  iconColor={r.iconColor}
-                  labelColor={r.labelColor}
-                  onChange={(patch) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      races: s.races.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
-                    }))
-                  }
-                />
-                <IconDisplayModeSelect
-                  value={r.iconDisplayMode}
-                  replaceTextWithIcon={r.replaceTextWithIcon}
-                  onChange={(iconDisplayMode) =>
-                    updateSettings((s) => ({
-                      ...s,
-                      races: s.races.map((x, i) =>
-                        i === idx
-                          ? { ...x, iconDisplayMode, replaceTextWithIcon: iconDisplayMode === 'icon_only' }
-                          : x
-                      ),
-                    }))
-                  }
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateSettings((s) => ({ ...s, races: s.races.filter((_, i) => i !== idx) }))
-                  }
-                  className="p-1 text-rose-400"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReorderHandle groupKey="races" index={idx} total={settings.races.length} onMove={moveRace} />
+                    <input
+                      type="color"
+                      value={r.color}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          races: s.races.map((x, i) => (i === idx ? { ...x, color: e.target.value } : x)),
+                        }))
+                      }
+                      className="w-7 h-7 rounded bg-transparent cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={r.name}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          races: s.races.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)),
+                        }))
+                      }
+                      className="w-40 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Description"
+                      value={r.description}
+                      onChange={(e) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          races: s.races.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)),
+                        }))
+                      }
+                      className="flex-1 min-w-[140px] px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs"
+                    />
+                    <IconRefPicker
+                      worldId={worldId}
+                      label=""
+                      value={r.icon}
+                      color={r.iconColor ?? r.color}
+                      onChange={(icon) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          races: s.races.map((x, i) => (i === idx ? { ...x, icon } : x)),
+                        }))
+                      }
+                    />
+                    <IconLabelColorPickers
+                      baseColor={r.color}
+                      iconColor={r.iconColor}
+                      labelColor={r.labelColor}
+                      onChange={(patch) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          races: s.races.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                        }))
+                      }
+                    />
+                    <IconDisplayModeSelect
+                      value={r.iconDisplayMode}
+                      replaceTextWithIcon={r.replaceTextWithIcon}
+                      onChange={(iconDisplayMode) =>
+                        updateSettings((s) => ({
+                          ...s,
+                          races: s.races.map((x, i) =>
+                            i === idx
+                              ? { ...x, iconDisplayMode, replaceTextWithIcon: iconDisplayMode === 'icon_only' }
+                              : x
+                          ),
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setExpandedRaceId(isExpanded ? null : r.id)}
+                      className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-[11px] font-semibold text-emerald-200 inline-flex items-center gap-1"
+                    >
+                      {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      <Sparkles size={11} /> Race Abilities ({abCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings((s) => ({ ...s, races: s.races.filter((_, i) => i !== idx) }))
+                      }
+                      className="p-1 text-rose-400"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-3 space-y-2">
+                      <div className="text-[11px] text-emerald-300 font-semibold">
+                        Shared Race Abilities (automatically shown on &amp; usable by every {r.name} card)
+                      </div>
+                      <AbilityBuilder
+                        world={activeWorld}
+                        abilities={r.abilities ?? []}
+                        onChange={(abilities) =>
+                          updateSettings((s) => ({
+                            ...s,
+                            races: s.races.map((x, i) => (i === idx ? { ...x, abilities } : x)),
+                          }))
+                        }
+                        context="character"
+                      />
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Personality Traits */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-100">Personality Traits</h3>
+        <CollapsibleSection
+          title={`Personality Traits (${settings.traits.length})`}
+          subtitle="Define personality traits with icons, stat bonuses/penalties, and shared abilities."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -1876,7 +1955,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={13} /> Add Trait
             </button>
-          </div>
+          }
+        >
           <div className="space-y-2.5">
             {settings.traits.map((tr, idx) => {
               const moveTrait = (from: number, to: number) =>
@@ -2049,7 +2129,7 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
       </div>
     );
   }
@@ -2097,40 +2177,37 @@ export const WorldSettingsView: React.FC = () => {
 
     return (
       <div className="max-w-5xl space-y-5">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-slate-100">Custom Status Effects</h2>
-            <p className="text-xs text-slate-400">
-              Design any status (Burn, Poison, Frostbite, Inspiration, etc.) with custom Lucide/URL/uploaded icons and real mechanical behaviors.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              updateSettings((s) => ({
-                ...s,
-                statuses: [
-                  ...s.statuses,
-                  {
-                    id: makeId('sts'),
-                    name: 'New Status',
-                    description: 'Custom battle status effect.',
-                    color: '#38bdf8',
-                    icon: { kind: 'lucide', value: 'Sparkles' },
-                    polarity: 'buff',
-                    stackable: false,
-                    defaultDuration: 2,
-                    behaviors: [{ type: 'stat_modifier', statId: s.stats[1]?.id ?? 'stat_atk', amount: 2, isPercent: false }],
-                  },
-                ],
-              }))
-            }
-            className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-semibold text-amber-200 inline-flex items-center gap-1"
-          >
-            <Plus size={14} /> Add Custom Status
-          </button>
-        </div>
-
+        <CollapsibleSection
+          title={`Custom Status Effects (${settings.statuses.length})`}
+          subtitle="Design any status (Burn, Poison, Frostbite, Inspiration, etc.) with custom Lucide/URL/uploaded icons and real mechanical behaviors."
+          headerRight={
+            <button
+              type="button"
+              onClick={() =>
+                updateSettings((s) => ({
+                  ...s,
+                  statuses: [
+                    ...s.statuses,
+                    {
+                      id: makeId('sts'),
+                      name: 'New Status',
+                      description: 'Custom battle status effect.',
+                      color: '#38bdf8',
+                      icon: { kind: 'lucide', value: 'Sparkles' },
+                      polarity: 'buff',
+                      stackable: false,
+                      defaultDuration: 2,
+                      behaviors: [{ type: 'stat_modifier', statId: s.stats[1]?.id ?? 'stat_atk', amount: 2, isPercent: false }],
+                    },
+                  ],
+                }))
+              }
+              className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-semibold text-amber-200 inline-flex items-center gap-1"
+            >
+              <Plus size={14} /> Add Custom Status
+            </button>
+          }
+        >
         <div className="space-y-4">
           {settings.statuses.map((st, sIdx) => {
             const moveStatus = (from: number, to: number) =>
@@ -2459,6 +2536,7 @@ export const WorldSettingsView: React.FC = () => {
             );
           })}
         </div>
+        </CollapsibleSection>
       </div>
     );
   }
@@ -2467,9 +2545,10 @@ export const WorldSettingsView: React.FC = () => {
     return (
       <div className="max-w-5xl space-y-6">
         {/* Equipment Slots */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-100">Equipment Slots</h3>
+        <CollapsibleSection
+          title={`Equipment Slots (${settings.equipmentSlots.length})`}
+          subtitle="Define equipment slots, max equipped limits, icons, and custom icon/label colors."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -2482,7 +2561,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={13} /> Add Slot
             </button>
-          </div>
+          }
+        >
           <div className="space-y-2">
             {settings.equipmentSlots.map((sl, idx) => {
               const moveSlot = (from: number, to: number) =>
@@ -2583,12 +2663,13 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Pet Categories */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-100">Companion Categories</h3>
+        <CollapsibleSection
+          title={`Companion Categories (${settings.petCategories.length})`}
+          subtitle="Define companion taxonomy categories, icons, and colors."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -2601,7 +2682,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={13} /> Add Category
             </button>
-          </div>
+          }
+        >
           <div className="space-y-2">
             {settings.petCategories.map((pc, idx) => {
               const moveCat = (from: number, to: number) =>
@@ -2685,12 +2767,13 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* World Boss Tiers / Rarities */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-100">World Boss Tiers / Rarities</h3>
+        <CollapsibleSection
+          title={`World Boss Tiers / Rarities (${settings.bossTiers.length})`}
+          subtitle="Define world boss difficulty tiers, badges, icons, and colors."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -2706,7 +2789,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={13} /> Add Boss Tier
             </button>
-          </div>
+          }
+        >
           <div className="space-y-2">
             {settings.bossTiers.map((bt, idx) => {
               const moveTier = (from: number, to: number) =>
@@ -2806,12 +2890,13 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Relationship Types */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-100">Ecosystem Relationship Types</h3>
+        <CollapsibleSection
+          title={`Ecosystem Relationship Types (${settings.relationshipTypes.length})`}
+          subtitle="Define relationship categories, marriage/hostile flags, icons, and colors."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -2824,7 +2909,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={13} /> Add Relationship Type
             </button>
-          </div>
+          }
+        >
           <div className="space-y-2">
             {settings.relationshipTypes.map((rt, idx) => {
               const moveRel = (from: number, to: number) =>
@@ -2934,7 +3020,7 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
       </div>
     );
   }
@@ -2944,14 +3030,10 @@ export const WorldSettingsView: React.FC = () => {
     return (
       <div className="max-w-5xl space-y-6">
         {/* Card Sets / Series */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-slate-100">Card Sets &amp; Series</h3>
-              <p className="text-xs text-slate-400">
-                Group Characters, Companions, and Equipment into sets to track completion in TCG Mode or build set-specific booster packs.
-              </p>
-            </div>
+        <CollapsibleSection
+          title={`Card Sets & Series (${settings.sets.length})`}
+          subtitle="Group Characters, Companions, Instants, and Equipment into sets with custom release years and card backs."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -2967,6 +3049,7 @@ export const WorldSettingsView: React.FC = () => {
                       color: '#38bdf8',
                       icon: { kind: 'lucide', value: 'Sparkles' },
                       releaseOrder: s.sets.length + 1,
+                      year: new Date().getFullYear(),
                     },
                   ],
                 }))
@@ -2975,7 +3058,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={14} /> Add Set / Series
             </button>
-          </div>
+          }
+        >
 
           <div className="space-y-3">
             {settings.sets.map((st, idx) => {
@@ -3028,6 +3112,27 @@ export const WorldSettingsView: React.FC = () => {
                     }
                     className="w-24 px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-bold uppercase"
                   />
+                  <label className="flex items-center gap-1 text-[11px] text-slate-400">
+                    <span>Year</span>
+                    <input
+                      type="number"
+                      min={1900}
+                      max={9999}
+                      placeholder="2026"
+                      value={st.year ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        const parsed = raw ? Number(raw) : undefined;
+                        updateSettings((s) => ({
+                          ...s,
+                          sets: s.sets.map((x, i) =>
+                            i === idx ? { ...x, year: parsed && !Number.isNaN(parsed) ? parsed : undefined } : x
+                          ),
+                        }));
+                      }}
+                      className="w-20 px-2 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs font-bold text-amber-200"
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={() =>
@@ -3259,16 +3364,13 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Living Ecosystem Leveling Config */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-5 space-y-4">
-          <div>
-            <h3 className="text-base font-bold text-slate-100">Living Ecosystem Leveling &amp; XP Rules</h3>
-            <p className="text-xs text-slate-400">
-              Control max level, XP curve, stat growth per level, and XP rewards for raids, tournaments, and free battles.
-            </p>
-          </div>
+        <CollapsibleSection
+          title="Living Ecosystem Leveling & XP Rules"
+          subtitle="Control max level, XP curve, stat growth per level, and XP rewards for raids, tournaments, and free battles."
+        >
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <label className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
@@ -3407,7 +3509,7 @@ export const WorldSettingsView: React.FC = () => {
               ))}
             </div>
           </div>
-        </section>
+        </CollapsibleSection>
       </div>
     );
   }
@@ -3421,17 +3523,11 @@ export const WorldSettingsView: React.FC = () => {
     return (
       <div className="max-w-4xl space-y-6">
         {/* Currencies CRUD */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
-                <CurrencyIcon currency={currencies[0]} size={16} /> Currencies ({currencies.length})
-                <InfoTooltip text="Currencies appear in the TCG top bar and are used to buy packs, boxes, market items, and Champion slots." />
-              </h3>
-              <p className="text-xs text-slate-400">
-                Displayed at the top of TCG Mode. Used to buy Booster Packs and unlock extra Champion slots.
-              </p>
-            </div>
+        <CollapsibleSection
+          title={`Currencies (${currencies.length})`}
+          icon={<CurrencyIcon currency={currencies[0]} size={15} />}
+          subtitle="Displayed at the top of TCG Mode. Used to buy Booster Packs, grade cards, and unlock Champion slots."
+          headerRight={
             <button
               type="button"
               onClick={() =>
@@ -3454,7 +3550,8 @@ export const WorldSettingsView: React.FC = () => {
             >
               <Plus size={14} /> Add Currency
             </button>
-          </div>
+          }
+        >
 
           <div className="space-y-3">
             {currencies.map((cur, idx) => {
@@ -3604,18 +3701,14 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Champion Slot Costs */}
-        <section className="rounded-xl bg-[#131826] border border-slate-800 p-5 space-y-4">
-          <div>
-            <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
-              <Crown size={16} className="text-amber-400" /> Champion Slot Unlock Costs (Max 3 Slots)
-            </h3>
-            <p className="text-xs text-slate-400">
-              Slot 1 is free for every Player Profile. Customize the currency &amp; cost needed to unlock Slots 2 and 3.
-            </p>
-          </div>
+        <CollapsibleSection
+          title="Champion Slot Unlock Costs (Max 3 Slots)"
+          icon={<Crown size={15} className="text-amber-400" />}
+          subtitle="Slot 1 is free for every Player Profile. Customize the currency & cost needed to unlock Slots 2 and 3."
+        >
           <div className="grid sm:grid-cols-2 gap-4">
             {(['slot2Cost', 'slot3Cost'] as const).map((slotKey, idx) => {
               const costObj = champCfg[slotKey];
@@ -3670,7 +3763,7 @@ export const WorldSettingsView: React.FC = () => {
               );
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Market & Auction House Cooldowns */}
         {(() => {
@@ -3680,16 +3773,11 @@ export const WorldSettingsView: React.FC = () => {
             advanceCooldownSeconds: 15,
           };
           return (
-            <section className="rounded-xl bg-[#131826] border border-slate-800 p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
-                    <Clock size={16} className="text-sky-400" /> Market &amp; Auction House Cooldowns
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Configure or disable timed cooldowns on Refresh Market and Advance Auction Round buttons.
-                  </p>
-                </div>
+            <CollapsibleSection
+              title="Market & Auction House Cooldowns"
+              icon={<Clock size={15} className="text-sky-400" />}
+              subtitle="Configure or disable timed cooldowns on Refresh Market and Advance Auction Round buttons."
+              headerRight={
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
@@ -3704,7 +3792,8 @@ export const WorldSettingsView: React.FC = () => {
                   />
                   Enable Timed Cooldowns
                 </label>
-              </div>
+              }
+            >
 
               <div className="grid sm:grid-cols-2 gap-4 text-xs">
                 <label className="rounded-xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-1.5">
@@ -3746,7 +3835,241 @@ export const WorldSettingsView: React.FC = () => {
                   />
                 </label>
               </div>
-            </section>
+            </CollapsibleSection>
+          );
+        })()}
+
+        {/* Card Grading Scale & Rules (PSA 1-10 customizable) */}
+        {(() => {
+          const gCfg: GradingConfig = settings.gradingConfig ?? {
+            ...DEFAULT_GRADING_CONFIG,
+            currencyId: currencies[0]?.id ?? 'cur_gold',
+            tiers: DEFAULT_GRADING_TIERS.map((t) => ({ ...t })),
+          };
+          const patchGrading = (patchObj: Partial<GradingConfig>) =>
+            updateSettings((s) => ({
+              ...s,
+              gradingConfig: { ...gCfg, ...patchObj },
+            }));
+          const updateTier = (tIdx: number, patchTier: Partial<GradingTierDef>) =>
+            patchGrading({
+              tiers: gCfg.tiers.map((tier, i) => (i === tIdx ? { ...tier, ...patchTier } : tier)),
+            });
+
+          return (
+            <CollapsibleSection
+              title="Card Grading Scale & Rules"
+              icon={<Award size={15} className="text-amber-400" />}
+              subtitle="Customize PSA-style grading tiers, grading fees, rarity multipliers, and ungraded age deterioration."
+              badge={
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">
+                  {gCfg.enabled ? `${gCfg.tiers.length} Tiers` : 'Disabled'}
+                </span>
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={gCfg.enabled}
+                    onChange={(e) => patchGrading({ enabled: e.target.checked })}
+                    className="h-4 w-4 accent-amber-500"
+                  />
+                  Enable Card Grading in TCG Mode
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchGrading({
+                        tiers: DEFAULT_GRADING_TIERS.map((t) => ({ ...t })),
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1"
+                  >
+                    <RotateCcw size={12} /> Reset to PSA 1–10 Scale
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchGrading({
+                        tiers: [
+                          ...gCfg.tiers,
+                          {
+                            id: makeId('grade'),
+                            gradeNumber: (gCfg.tiers[gCfg.tiers.length - 1]?.gradeNumber ?? 10) + 1,
+                            label: 'Pristine Black Label',
+                            shortLabel: 'PRST',
+                            weight: 1,
+                            valueMultiplier: 8.0,
+                            color: '#f43f5e',
+                          },
+                        ],
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11px] font-semibold text-amber-200 inline-flex items-center gap-1"
+                  >
+                    <Plus size={12} /> Add Grade Tier
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-3 text-xs">
+                <label className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-1">
+                  <span className="text-slate-400 block">Grading Currency</span>
+                  <select
+                    value={gCfg.currencyId ?? currencies[0]?.id ?? 'cur_gold'}
+                    onChange={(e) => patchGrading({ currencyId: e.target.value })}
+                    className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700"
+                  >
+                    {currencies.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-1">
+                  <span className="text-slate-400 block">Base Grading Fee</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={gCfg.baseFee}
+                    onChange={(e) => patchGrading({ baseFee: Math.max(0, Number(e.target.value) || 0) })}
+                    className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-bold"
+                  />
+                </label>
+                <label className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-1">
+                  <span className="text-slate-400 block">% of Market Value Fee</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={200}
+                    value={gCfg.marketValueFeePct}
+                    onChange={(e) => patchGrading({ marketValueFeePct: Math.max(0, Number(e.target.value) || 0) })}
+                    className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-bold"
+                  />
+                </label>
+              </div>
+
+              <div className="p-3 rounded-lg bg-slate-900/70 border border-slate-800 space-y-2 text-xs">
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={gCfg.deteriorationEnabled}
+                    onChange={(e) => patchGrading({ deteriorationEnabled: e.target.checked })}
+                    className="h-4 w-4 accent-amber-500"
+                  />
+                  Enable Time-Based Grade Deterioration (ungraded cards held longer lose grade steps)
+                </label>
+                {gCfg.deteriorationEnabled && (
+                  <div className="grid sm:grid-cols-2 gap-3 pt-1">
+                    <label className="flex items-center justify-between gap-2 bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800">
+                      <span className="text-slate-400">Hours per -1 Grade Step</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={gCfg.deteriorationIntervalHours}
+                        onChange={(e) =>
+                          patchGrading({
+                            deteriorationIntervalHours: Math.max(1, Number(e.target.value) || 24),
+                          })
+                        }
+                        className="w-20 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-bold"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800">
+                      <span className="text-slate-400">Max Deterioration Steps</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        value={gCfg.maxDeteriorationSteps}
+                        onChange={(e) =>
+                          patchGrading({
+                            maxDeteriorationSteps: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-20 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-bold"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-slate-300">
+                  Grading Scale Tiers (Rarity Fee Multipliers are set under Settings &rarr; Rarities)
+                </div>
+                {gCfg.tiers.map((tier, tIdx) => (
+                  <div
+                    key={tier.id}
+                    className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-slate-900/70 border border-slate-800 text-xs"
+                  >
+                    <input
+                      type="color"
+                      value={tier.color}
+                      onChange={(e) => updateTier(tIdx, { color: e.target.value })}
+                      className="w-7 h-7 rounded bg-transparent cursor-pointer shrink-0"
+                    />
+                    <label className="flex items-center gap-1 text-[10px] text-slate-400">
+                      #
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={tier.gradeNumber}
+                        onChange={(e) => updateTier(tIdx, { gradeNumber: Number(e.target.value) || 1 })}
+                        className="w-12 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-bold text-slate-100"
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={tier.label}
+                      onChange={(e) => updateTier(tIdx, { label: e.target.value })}
+                      placeholder="Label"
+                      className="w-32 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-semibold"
+                    />
+                    <input
+                      type="text"
+                      value={tier.shortLabel}
+                      onChange={(e) => updateTier(tIdx, { shortLabel: e.target.value.toUpperCase() })}
+                      placeholder="CODE"
+                      maxLength={8}
+                      className="w-20 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs uppercase font-bold"
+                    />
+                    <label className="flex items-center gap-1 text-[10px] text-slate-400">
+                      Weight
+                      <input
+                        type="number"
+                        min={0}
+                        value={tier.weight}
+                        onChange={(e) => updateTier(tIdx, { weight: Math.max(0, Number(e.target.value) || 0) })}
+                        className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-[10px] text-slate-400">
+                      Value ×
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0.1}
+                        value={tier.valueMultiplier}
+                        onChange={(e) =>
+                          updateTier(tIdx, { valueMultiplier: Math.max(0.1, Number(e.target.value) || 1) })
+                        }
+                        className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-amber-200 font-bold"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={gCfg.tiers.length <= 1}
+                      onClick={() => patchGrading({ tiers: gCfg.tiers.filter((_, i) => i !== tIdx) })}
+                      className="ml-auto p-1 text-rose-400 hover:text-rose-300 disabled:opacity-30"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </CollapsibleSection>
           );
         })()}
 

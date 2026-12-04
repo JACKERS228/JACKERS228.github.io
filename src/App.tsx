@@ -9,7 +9,9 @@ import { WorldBossesView } from './features/ecosystem/WorldBossesView';
 import { WorldSettingsView } from './features/settings/WorldSettingsView';
 import { CardCreatorView } from './features/studio/CardCreatorView';
 import { EquipmentStudioView } from './features/studio/EquipmentStudioView';
+import { InstantStudioView } from './features/studio/InstantStudioView';
 import { PetStudioView } from './features/studio/PetStudioView';
+import { SynergyStudioView } from './features/studio/SynergyStudioView';
 import { AuctionHouseView } from './features/tcg/AuctionHouseView';
 import { BattleArenaView } from './features/tcg/BattleArenaView';
 import { BoxSetDesignerView } from './features/tcg/BoxSetDesignerView';
@@ -48,6 +50,8 @@ export const App: React.FC = () => {
     if (activeRealm === 'studio') {
       if (activeSubTab === 'pets') return <PetStudioView />;
       if (activeSubTab === 'equipment') return <EquipmentStudioView />;
+      if (activeSubTab === 'instants') return <InstantStudioView />;
+      if (activeSubTab === 'synergies') return <SynergyStudioView />;
       if (activeSubTab === 'box_sets') return <BoxSetDesignerView />;
       return <CardCreatorView />;
     }

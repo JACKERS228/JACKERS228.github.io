@@ -7,6 +7,7 @@ import type {
   EquipmentDef,
   IconDisplayMode,
   IconRef,
+  InstantDef,
   PetDef,
   StatDef,
   StatDisplayStyle,
@@ -25,8 +26,8 @@ type CardSize = 'sm' | 'md' | 'lg' | 'fill';
 
 interface CardRendererProps {
   world: WorldData;
-  kind: 'character' | 'pet' | 'equipment' | 'boss';
-  entity: CharacterCard | PetDef | EquipmentDef | WorldBossDef;
+  kind: 'character' | 'pet' | 'equipment' | 'instant' | 'boss';
+  entity: CharacterCard | PetDef | EquipmentDef | InstantDef | WorldBossDef;
   variationId?: string;
   setIdOverride?: string;
   promoStatBoosts?: Record<string, number>;
@@ -73,8 +74,29 @@ const DEFAULT_KIND_LUCIDE: Record<CardRendererProps['kind'], string> = {
   character: 'Swords',
   pet: 'PawPrint',
   equipment: 'Shield',
+  instant: 'Zap',
   boss: 'Skull',
 };
+
+function getScaledTitleClass(name: string, size: CardSize): string {
+  const len = name.trim().length;
+  if (size === 'lg') {
+    if (len <= 14) return 'text-sm';
+    if (len <= 24) return 'text-xs';
+    if (len <= 34) return 'text-[11px]';
+    return 'text-[10px]';
+  }
+  if (size === 'sm') {
+    if (len <= 12) return 'text-[11px]';
+    if (len <= 20) return 'text-[10px]';
+    if (len <= 30) return 'text-[9px]';
+    return 'text-[8.5px]';
+  }
+  if (len <= 14) return 'text-xs';
+  if (len <= 22) return 'text-[11px]';
+  if (len <= 32) return 'text-[10px]';
+  return 'text-[9px]';
+}
 
 export const CardRenderer: React.FC<CardRendererProps> = ({
   world,
@@ -202,6 +224,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
     statsMap = (entity as CharacterCard | WorldBossDef).stats;
   } else if (kind === 'pet') {
     statsMap = (entity as PetDef).tcgStats;
+  } else if (kind === 'instant') {
+    statsMap = {};
   } else {
     statsMap = (entity as EquipmentDef).statBonuses;
   }
@@ -250,41 +274,61 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
       };
     });
 
-  // Collect Card abilities + Class abilities (displayed on all character cards in all cases)
+  // Collect Card abilities + Class abilities + Race abilities (displayed on all character cards in all cases)
   const ownAbilities = entity.abilities.map((ab) => ({
     ab,
-    sourceClassName: undefined as string | undefined,
-    sourceClassColor: undefined as string | undefined,
+    sourceBadgeName: undefined as string | undefined,
+    sourceBadgeColor: undefined as string | undefined,
   }));
+  const seenAbIds = new Set(entity.abilities.map((a) => a.id));
   const classAbilities =
     kind === 'character' && cls?.abilities && cls.abilities.length > 0
       ? cls.abilities
-          .filter((cab) => !entity.abilities.some((own) => own.id === cab.id))
-          .map((ab) => ({
-            ab,
-            sourceClassName: cls.name,
-            sourceClassColor: cls.labelColor ?? cls.color,
-          }))
+          .filter((cab) => !seenAbIds.has(cab.id))
+          .map((ab) => {
+            seenAbIds.add(ab.id);
+            return {
+              ab,
+              sourceBadgeName: cls.name,
+              sourceBadgeColor: cls.labelColor ?? cls.color,
+            };
+          })
       : [];
-  const combinedAbilities = [...ownAbilities, ...classAbilities];
+  const raceAbilities =
+    kind === 'character' && race?.abilities && race.abilities.length > 0
+      ? race.abilities
+          .filter((rab) => !seenAbIds.has(rab.id))
+          .map((ab) => {
+            seenAbIds.add(ab.id);
+            return {
+              ab,
+              sourceBadgeName: race.name,
+              sourceBadgeColor: race.labelColor ?? race.color,
+            };
+          })
+      : [];
+  const combinedAbilities = [...ownAbilities, ...classAbilities, ...raceAbilities];
 
   const appearance = settings.cardAppearance ?? DEFAULT_CARD_APPEARANCE;
-  const worldTypeCfg = appearance.cardTypeIcons?.[kind] ?? DEFAULT_CARD_APPEARANCE.cardTypeIcons[kind];
+  const fallbackTypeCfg =
+    DEFAULT_CARD_APPEARANCE.cardTypeIcons[kind] ?? { visible: true, icon: { kind: 'lucide' as const, value: DEFAULT_KIND_LUCIDE[kind] } };
+  const worldTypeCfg = appearance.cardTypeIcons?.[kind] ?? fallbackTypeCfg;
   const showTypeIcon = entity.showTypeIcon ?? worldTypeCfg.visible;
   const effectiveTypeIcon: IconRef | undefined = entity.typeIconOverride ?? worldTypeCfg.icon;
   const statBottomStyle: StatDisplayStyle = appearance.statBottomStyle ?? 'rounded_box';
 
   const effectiveSetId =
     kind !== 'boss'
-      ? setIdOverride || (entity as CharacterCard | PetDef | EquipmentDef).setId
+      ? setIdOverride || (entity as CharacterCard | PetDef | EquipmentDef | InstantDef).setId
       : undefined;
 
-  const topStats = t.stats ? settings.stats.filter((s) => s.cardPlacement === 'top_header') : [];
-  const imageStats = t.stats ? settings.stats.filter((s) => s.cardPlacement === 'image_pane') : [];
-  const leftSideStats = t.stats ? settings.stats.filter((s) => s.cardPlacement === 'side_left_top') : [];
-  const rightSideStats = t.stats ? settings.stats.filter((s) => s.cardPlacement === 'side_right_top') : [];
+  const showStatsOnCard = t.stats && kind !== 'instant';
+  const topStats = showStatsOnCard ? settings.stats.filter((s) => s.cardPlacement === 'top_header') : [];
+  const imageStats = showStatsOnCard ? settings.stats.filter((s) => s.cardPlacement === 'image_pane') : [];
+  const leftSideStats = showStatsOnCard ? settings.stats.filter((s) => s.cardPlacement === 'side_left_top') : [];
+  const rightSideStats = showStatsOnCard ? settings.stats.filter((s) => s.cardPlacement === 'side_right_top') : [];
   const hasSideStats = leftSideStats.length > 0 || rightSideStats.length > 0;
-  const bottomStats = t.stats
+  const bottomStats = showStatsOnCard
     ? settings.stats.filter((s) => !s.cardPlacement || s.cardPlacement === 'bottom')
     : [];
 
@@ -454,9 +498,9 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
           }`}
         >
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1">
+          <div className="flex items-start gap-1">
             {showTypeIcon && (
-              <span data-card-type-icon="true" className="shrink-0 inline-flex items-center">
+              <span data-card-type-icon="true" className="shrink-0 inline-flex items-center mt-0.5">
                 <IconDisplay
                   icon={effectiveTypeIcon}
                   fallbackLucide={DEFAULT_KIND_LUCIDE[kind]}
@@ -465,13 +509,44 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 />
               </span>
             )}
-            <span className="font-bold text-slate-100 truncate leading-tight">{entity.name}</span>
+            <span
+              data-card-title="true"
+              className={`font-bold text-slate-100 leading-tight break-words whitespace-normal ${getScaledTitleClass(
+                entity.name,
+                size
+              )}`}
+            >
+              {entity.name}
+            </span>
           </div>
           {(kind === 'character' || kind === 'boss') && (entity as CharacterCard | WorldBossDef).subtitle && (
-            <div className="text-[10px] text-slate-400 truncate">
+            <div className="text-[10px] text-slate-400 leading-tight break-words">
               {(entity as CharacterCard | WorldBossDef).subtitle}
             </div>
           )}
+          {kind === 'instant' && (() => {
+            const inst = entity as InstantDef;
+            return (
+              <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[8.5px] font-bold uppercase tracking-wide border ${
+                    inst.instantMode === 'trap'
+                      ? 'bg-purple-500/20 border-purple-400/40 text-purple-200'
+                      : 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                  }`}
+                >
+                  {inst.instantMode === 'trap'
+                    ? inst.trapTrigger === 'turn_delay'
+                      ? `Hidden Trap (${inst.trapDelayTurns ?? 2}t)`
+                      : 'Hidden Trap'
+                    : 'Immediate Instant'}
+                </span>
+                {inst.subtitle && (
+                  <span className="text-[9.5px] text-slate-400 leading-tight">{inst.subtitle}</span>
+                )}
+              </div>
+            );
+          })()}
           {kind === 'equipment' && (
             <div className="text-[10px] truncate" style={{ color: eqSlot?.labelColor ?? eqSlot?.color ?? '#fcd34d' }}>
               <TaxonomyBadge
@@ -720,19 +795,21 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
           )}
         </div>
         {t.sets && kind !== 'boss' && (() => {
-          const effSetId = setIdOverride || (entity as CharacterCard | PetDef | EquipmentDef).setId;
+          const effSetId = setIdOverride || (entity as CharacterCard | PetDef | EquipmentDef | InstantDef).setId;
           if (!effSetId) return null;
           const setDef = settings.sets.find((s) => s.id === effSetId);
           if (!setDef) return null;
+          const labelWithYear = setDef.year ? `${setDef.code} • ${setDef.year}` : setDef.code;
           return (
             <div
+              data-set-year={setDef.year ? String(setDef.year) : undefined}
               className="absolute top-1 right-1 px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider border border-white/20 backdrop-blur-md text-white"
               style={{ backgroundColor: `${setDef.color}aa` }}
-              title={setDef.name}
+              title={setDef.year ? `${setDef.name} (${setDef.year})` : setDef.name}
             >
               <TaxonomyBadge
                 icon={setDef.icon}
-                label={setDef.code}
+                label={labelWithYear}
                 iconDisplayMode={setDef.iconDisplayMode}
                 color="#ffffff"
                 iconColor={setDef.iconColor ?? '#ffffff'}
@@ -802,14 +879,15 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
           </div>
         )}
 
-        {/* Abilities Preview (Own + Class Abilities in all cases) */}
-        {(t.abilities || classAbilities.length > 0) && combinedAbilities.length > 0 && (
-          <div className="space-y-1">
-            {combinedAbilities.map((item) =>
-              renderAbilityItem(item.ab, item.sourceClassName, item.sourceClassColor)
-            )}
-          </div>
-        )}
+        {/* Abilities Preview (Own + Class + Race Abilities in all cases) */}
+        {(t.abilities || classAbilities.length > 0 || raceAbilities.length > 0) &&
+          combinedAbilities.length > 0 && (
+            <div className="space-y-1">
+              {combinedAbilities.map((item) =>
+                renderAbilityItem(item.ab, item.sourceBadgeName, item.sourceBadgeColor)
+              )}
+            </div>
+          )}
 
         {/* Auto-Adjusting Flavor Text */}
         {entity.lore && entity.lore.trim().length > 0 && (() => {
@@ -899,7 +977,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
       </div>
 
       {/* Bottom Stats Row */}
-      {t.stats && bottomStats.length > 0 && (
+      {showStatsOnCard && bottomStats.length > 0 && (
         <div
           data-stats-layout={bottomStats.length < 4 ? 'centered' : 'grid'}
           className={`mx-2.5 mb-1.5 pt-1 border-t border-slate-800/80 z-10 ${

@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
-import { AlertTriangle, BookPlus, CheckCircle2, GitBranch, Plus, Scale, Search, Sparkles, Trash2, UserPlus, X } from 'lucide-react';
+import { AlertTriangle, BookPlus, CheckCircle2, Copy, GitBranch, Plus, Scale, Search, Sparkles, Trash2, UserPlus, X } from 'lucide-react';
 import { AbilityBuilder } from '../../components/cards/AbilityBuilder';
 import { CardRenderer } from '../../components/cards/CardRenderer';
+import { CollapsibleSection } from '../../components/common/CollapsibleSection';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
 import { BattlerSpriteDisplay } from '../../components/combat/BattlerSpriteDisplay';
 import { IconRefPicker, ImageRefPicker } from '../../components/media/MediaPicker';
 import { IconDisplay } from '../../components/media/MediaDisplay';
 import { analyzeCardBalance } from '../../engine/balanceEngine';
 import { useGameStore } from '../../store/useGameStore';
-import type { BattlerIdleAnimation, CharacterCard } from '../../types';
-import { makeId } from '../../utils/id';
+import type { BattlerIdleAnimation, CardKind, CharacterCard } from '../../types';
+import { deepClone, makeId } from '../../utils/id';
 
 export const CardCreatorView: React.FC = () => {
   const {
@@ -29,7 +30,7 @@ export const CardCreatorView: React.FC = () => {
   const [rarityFilter, setRarityFilter] = useState('all');
   const [toast, setToast] = useState<string | null>(null);
   const [showBalanceModal, setShowBalanceModal] = useState(false);
-  const [balanceKindFilter, setBalanceKindFilter] = useState<'all' | 'character' | 'pet' | 'equipment'>('all');
+  const [balanceKindFilter, setBalanceKindFilter] = useState<'all' | CardKind>('all');
 
   if (!activeWorld) return null;
   const { settings, studio } = activeWorld;
@@ -81,6 +82,18 @@ export const CardCreatorView: React.FC = () => {
     };
     upsertCard(created);
     setEditingId(created.id);
+  };
+
+  const handleDuplicateCard = (source: CharacterCard) => {
+    const copy: CharacterCard = {
+      ...deepClone(source),
+      id: makeId('card'),
+      name: `${source.name} (Copy)`,
+      createdAt: Date.now(),
+    };
+    upsertCard(copy);
+    setEditingId(copy.id);
+    showToast(`Duplicated "${source.name}"!`);
   };
 
   const patch = (partial: Partial<CharacterCard>) => {
@@ -259,6 +272,14 @@ export const CardCreatorView: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => handleDuplicateCard(current)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5"
+                  title="Duplicate this card"
+                >
+                  <Copy size={13} /> Duplicate
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     deleteCard(current.id);
                     setEditingId(null);
@@ -302,60 +323,68 @@ export const CardCreatorView: React.FC = () => {
                   </div>
                 </div>
 
-                <ImageRefPicker
-                  worldId={activeWorld.id}
-                  value={current.image}
-                  onChange={(image) => patch({ image })}
-                  previewName={current.name}
-                  accentColor={settings.rarities.find((r) => r.id === current.rarityId)?.color ?? '#38bdf8'}
-                />
+                <CollapsibleSection
+                  title="Artwork, Type Icon & Lore"
+                  subtitle="Customize card illustration, header type icon, flavor text, and pool tags"
+                >
+                  <ImageRefPicker
+                    worldId={activeWorld.id}
+                    value={current.image}
+                    onChange={(image) => patch({ image })}
+                    previewName={current.name}
+                    accentColor={settings.rarities.find((r) => r.id === current.rarityId)?.color ?? '#38bdf8'}
+                  />
 
-                {/* Card Type Header Icon Override */}
-                <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-3">
-                    <label className="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={
-                          current.showTypeIcon ??
-                          settings.cardAppearance?.cardTypeIcons?.character?.visible ??
-                          true
-                        }
-                        onChange={(e) => patch({ showTypeIcon: e.target.checked })}
+                  <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={
+                            current.showTypeIcon ??
+                            settings.cardAppearance?.cardTypeIcons?.character?.visible ??
+                            true
+                          }
+                          onChange={(e) => patch({ showTypeIcon: e.target.checked })}
+                        />
+                        Show Card Type Icon
+                      </label>
+                      {current.showTypeIcon !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => patch({ showTypeIcon: undefined, typeIconOverride: undefined })}
+                          className="text-[10px] text-slate-400 hover:text-slate-200 underline"
+                        >
+                          Use World Default
+                        </button>
+                      )}
+                    </div>
+                    {(current.showTypeIcon ?? settings.cardAppearance?.cardTypeIcons?.character?.visible ?? true) && (
+                      <IconRefPicker
+                        worldId={activeWorld.id}
+                        label=""
+                        value={current.typeIconOverride ?? settings.cardAppearance?.cardTypeIcons?.character?.icon}
+                        onChange={(typeIconOverride) => patch({ typeIconOverride })}
                       />
-                      Show Card Type Icon
-                    </label>
-                    {current.showTypeIcon !== undefined && (
-                      <button
-                        type="button"
-                        onClick={() => patch({ showTypeIcon: undefined, typeIconOverride: undefined })}
-                        className="text-[10px] text-slate-400 hover:text-slate-200 underline"
-                      >
-                        Use World Default
-                      </button>
                     )}
                   </div>
-                  {(current.showTypeIcon ?? settings.cardAppearance?.cardTypeIcons?.character?.visible ?? true) && (
-                    <IconRefPicker
-                      worldId={activeWorld.id}
-                      label=""
-                      value={current.typeIconOverride ?? settings.cardAppearance?.cardTypeIcons?.character?.icon}
-                      onChange={(typeIconOverride) => patch({ typeIconOverride })}
+
+                  <div>
+                    <label className="text-xs text-slate-300 block mb-1">Lore / Flavor Text</label>
+                    <textarea
+                      rows={2}
+                      value={current.lore}
+                      onChange={(e) => patch({ lore: e.target.value })}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs"
                     />
-                  )}
-                </div>
+                  </div>
+                </CollapsibleSection>
 
-                <div>
-                  <label className="text-xs text-slate-300 block mb-1">Lore / Flavor Text</label>
-                  <textarea
-                    rows={2}
-                    value={current.lore}
-                    onChange={(e) => patch({ lore: e.target.value })}
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs"
-                  />
-                </div>
-
-                {/* Taxonomies + Set */}
+                {/* Taxonomies, Set & Traits */}
+                <CollapsibleSection
+                  title="Identity, Set & Personality Traits"
+                  subtitle="Assign rarity, set, element, class, race, and traits"
+                >
                 <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   {t.rarities && (
                     <div>
@@ -468,8 +497,14 @@ export const CardCreatorView: React.FC = () => {
                     </div>
                   </div>
                 )}
+                </CollapsibleSection>
 
-                {/* Stats */}
+                {/* Stats & Play Costs */}
+                {(t.stats || allResources.length > 0) && (
+                <CollapsibleSection
+                  title={`Stats (${settings.stats.length}) & TCG Play Costs`}
+                  subtitle="Configure combat stats and resource play costs"
+                >
                 {t.stats && (
                   <div className="space-y-2">
                     <label className="text-xs font-semibold text-slate-300 block">
@@ -528,13 +563,16 @@ export const CardCreatorView: React.FC = () => {
                     ))}
                   </div>
                 )}
+                </CollapsibleSection>
+                )}
 
                 {/* Evolutions */}
                 {t.evolutions && (
-                  <div className="rounded-lg bg-slate-950/60 border border-slate-800 p-3 space-y-2.5">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                      <GitBranch size={14} /> Evolution &amp; Upgrade Chain
-                    </div>
+                  <CollapsibleSection
+                    title="Evolution & Upgrade Chain"
+                    icon={<GitBranch size={14} className="text-amber-300" />}
+                    subtitle="Link base stages and evolved upgrades"
+                  >
                     <div className="grid sm:grid-cols-3 gap-2.5">
                       <div>
                         <label className="text-[11px] text-slate-400 block mb-1">Evolves From</label>
@@ -595,13 +633,15 @@ export const CardCreatorView: React.FC = () => {
                         ))}
                       </div>
                     )}
-                  </div>
+                  </CollapsibleSection>
                 )}
 
                 {/* Variation Art Overrides */}
                 {t.variations && settings.variations.length > 1 && (
-                  <div className="rounded-lg bg-slate-950/60 border border-slate-800 p-3 space-y-2">
-                    <div className="text-xs font-semibold text-sky-300">Alternate Art per Variation</div>
+                  <CollapsibleSection
+                    title="Alternate Art per Variation"
+                    subtitle="Assign custom artwork for Foil, Alt Art, and other card variations"
+                  >
                     <div className="grid sm:grid-cols-2 gap-3">
                       {settings.variations
                         .filter((v) => v.id !== settings.variations[0]?.id)
@@ -623,15 +663,16 @@ export const CardCreatorView: React.FC = () => {
                           </div>
                         ))}
                     </div>
-                  </div>
+                  </CollapsibleSection>
                 )}
 
                 {/* 2D Battler & Idle Animation */}
-                <div className="rounded-xl bg-slate-950/60 border border-sky-500/30 p-3.5 space-y-3">
+                <CollapsibleSection
+                  title="2D Combat Battler & Idle Animation"
+                  icon={<Sparkles size={14} className="text-sky-300" />}
+                  subtitle="Optional animated sprite shown in battles when 2D Battlers is enabled"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
-                      <Sparkles size={14} /> 2D Combat Battler &amp; Idle Animation
-                    </div>
                     {!t.battlers2D ? (
                       <button
                         type="button"
@@ -734,10 +775,12 @@ export const CardCreatorView: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                </div>
+                </CollapsibleSection>
 
-                <div>
-                  <label className="text-xs text-slate-400 block mb-1">Pool Tags (comma-separated)</label>
+                <CollapsibleSection
+                  title="Pool Tags"
+                  subtitle="Comma-separated booster pack pool tags"
+                >
                   <input
                     type="text"
                     value={current.tags.join(', ')}
@@ -748,15 +791,20 @@ export const CardCreatorView: React.FC = () => {
                     }
                     className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs"
                   />
-                </div>
+                </CollapsibleSection>
 
                 {t.abilities && (
-                  <AbilityBuilder
-                    world={activeWorld}
-                    abilities={current.abilities}
-                    onChange={(abilities) => patch({ abilities })}
-                    context="character"
-                  />
+                  <CollapsibleSection
+                    title={`Custom Abilities (${current.abilities.length})`}
+                    subtitle="Define triggers, effects, visual FX, and display styling"
+                  >
+                    <AbilityBuilder
+                      world={activeWorld}
+                      abilities={current.abilities}
+                      onChange={(abilities) => patch({ abilities })}
+                      context="character"
+                    />
+                  </CollapsibleSection>
                 )}
               </div>
 
@@ -861,7 +909,7 @@ export const CardCreatorView: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              {(['all', 'character', 'pet', 'equipment'] as const).map((kf) => (
+              {(['all', 'character', 'pet', 'equipment', 'instant'] as const).map((kf) => (
                 <button
                   key={kf}
                   type="button"
@@ -878,7 +926,9 @@ export const CardCreatorView: React.FC = () => {
                       ? `Characters (${balanceReport.cards.filter((c) => c.cardKind === 'character').length})`
                       : kf === 'pet'
                         ? `Companions (${balanceReport.cards.filter((c) => c.cardKind === 'pet').length})`
-                        : `Equipment (${balanceReport.cards.filter((c) => c.cardKind === 'equipment').length})`}
+                        : kf === 'instant'
+                          ? `Instants (${balanceReport.cards.filter((c) => c.cardKind === 'instant').length})`
+                          : `Equipment (${balanceReport.cards.filter((c) => c.cardKind === 'equipment').length})`}
                 </button>
               ))}
             </div>
@@ -960,6 +1010,8 @@ export const CardCreatorView: React.FC = () => {
                           setEditingId(rep.cardId);
                         } else if (rep.cardKind === 'pet') {
                           setSubTab('pets');
+                        } else if (rep.cardKind === 'instant') {
+                          setSubTab('instants');
                         } else {
                           setSubTab('equipment');
                         }
@@ -970,7 +1022,9 @@ export const CardCreatorView: React.FC = () => {
                         ? 'Tune Card'
                         : rep.cardKind === 'pet'
                           ? 'Open Companions'
-                          : 'Open Equipment'}
+                          : rep.cardKind === 'instant'
+                            ? 'Open Instants'
+                            : 'Open Equipment'}
                     </button>
                   </div>
                 ))

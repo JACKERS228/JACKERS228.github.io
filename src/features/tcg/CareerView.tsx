@@ -45,16 +45,18 @@ export const CareerView: React.FC = () => {
   const playableCatalogCount =
     studio.cards.length +
     (settings.featureToggles.pets ? studio.pets.filter((p) => p.usableAsTcgCard).length : 0) +
-    (settings.featureToggles.equipment ? studio.equipment.filter((e) => e.usableAsTcgCard).length : 0);
+    (settings.featureToggles.equipment ? studio.equipment.filter((e) => e.usableAsTcgCard).length : 0) +
+    (settings.featureToggles.instants !== false ? (studio.instants ?? []).length : 0);
 
-  // 2. Total Collection Value (Cards + Sealed Packs & Boxes)
+  // 2. Total Collection Value (Cards + Graded Slabs + Sealed Packs & Boxes)
   const cardCollectionValue = tcg.collection.reduce((sum, entry) => {
     const unitVal = estimateCardValue(
       entry.cardKind,
       entry.entityId,
       entry.variationId,
       activeWorld,
-      entry.promoStatBoosts
+      entry.promoStatBoosts,
+      entry.grade
     );
     return sum + unitVal * entry.quantity;
   }, 0);
@@ -134,6 +136,7 @@ export const CareerView: React.FC = () => {
   const resolveEntity = (kind: CardKind, id: string) => {
     if (kind === 'character') return studio.cards.find((c) => c.id === id);
     if (kind === 'pet') return studio.pets.find((p) => p.id === id);
+    if (kind === 'instant') return (studio.instants ?? []).find((i) => i.id === id);
     return studio.equipment.find((e) => e.id === id);
   };
 

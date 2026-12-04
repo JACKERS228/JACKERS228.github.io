@@ -6,6 +6,7 @@ import {
   Check,
   Coins,
   Eye,
+  EyeOff,
   Flame,
   Gift,
   Heart,
@@ -31,7 +32,7 @@ import { TaxonomyBadge } from '../../components/common/TaxonomyBadge';
 import { AbilityFxOverlay } from '../../components/combat/AbilityFxOverlay';
 import { BattlerSpriteDisplay } from '../../components/combat/BattlerSpriteDisplay';
 import { ArtworkDisplay, IconDisplay } from '../../components/media/MediaDisplay';
-import { getUnitEffectiveStat } from '../../engine/abilityEngine';
+import { getReadyActivatedSynergies, getUnitEffectiveStat } from '../../engine/abilityEngine';
 import { performAITurnStep } from '../../engine/battleAI';
 import {
   attackTarget,
@@ -41,14 +42,18 @@ import {
   hasAnyAvailableAction,
   isUnitTapped,
   playCardFromHand,
+  resolvePendingBlock,
   resolvePendingChoice,
   swapActiveUnit,
+  toggleDesignatedBlocker,
+  triggerActivatedSynergy,
   useActivatedAbility,
 } from '../../engine/battleEngine';
 import { useGameStore } from '../../store/useGameStore';
 import type {
   BattleActionAnimEvent,
   BattleCardInstance,
+  BattleSynergyFxEvent,
   BattleUnit,
   BattleVisualFxEvent,
   CharacterCard,
@@ -56,6 +61,7 @@ import type {
   CurrencyDef,
   DeckDef,
   EquipmentDef,
+  InstantDef,
   MatchState,
   PetDef,
 } from '../../types';
@@ -90,6 +96,7 @@ export const BattleArenaView: React.FC = () => {
   const [pendingAbility, setPendingAbility] = useState<{ unitId: string; abilityId: string } | null>(null);
   const [toasts, setToasts] = useState<Array<{ id: string; text: string }>>([]);
   const [activeFx, setActiveFx] = useState<BattleVisualFxEvent | null>(null);
+  const [activeSynergyFx, setActiveSynergyFx] = useState<BattleSynergyFxEvent | null>(null);
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
   const [dropZoneHover, setDropZoneHover] = useState<string | null>(null);
   const [autoEndTurn, setAutoEndTurn] = useState(true);
@@ -147,7 +154,7 @@ export const BattleArenaView: React.FC = () => {
   // Paced step-by-step AI Opponent Turn (one action at a time with visual delay)
   useEffect(() => {
     if (!match || !activeWorld || match.winner || match.mode !== 'ai' || match.activeSide !== 'opponent') return;
-    if (match.pendingChoice) return;
+    if (match.pendingChoice || match.pendingBlock) return;
     const activeRule =
       activeWorld.tcg.rulesets.find((r) => r.id === match.rulesetId) ??
       activeWorld.tcg.rulesets[0];
@@ -162,7 +169,7 @@ export const BattleArenaView: React.FC = () => {
   }, [match, activeWorld]);
 
   useEffect(() => {
-    if (!match || !activeWorld || match.winner || !autoEndTurn || pendingAbility || match.pendingChoice) return;
+    if (!match || !activeWorld || match.winner || !autoEndTurn || pendingAbility || match.pendingChoice || match.pendingBlock) return;
     const isControllableTurn = match.mode === 'hotseat' || match.activeSide === 'player';
     if (!isControllableTurn) return;
     const activeRule =
@@ -198,6 +205,14 @@ export const BattleArenaView: React.FC = () => {
     const t = setTimeout(() => setActiveFx(null), 880);
     return () => clearTimeout(t);
   }, [match?.recentFx, activeWorld?.settings.featureToggles.abilityVisualEffects]);
+
+  useEffect(() => {
+    const latestSyn = match?.recentSynergyFx?.[match.recentSynergyFx.length - 1];
+    if (!latestSyn) return;
+    setActiveSynergyFx(latestSyn);
+    const t = setTimeout(() => setActiveSynergyFx(null), 2200);
+    return () => clearTimeout(t);
+  }, [match?.recentSynergyFx]);
 
   useEffect(() => {
     if (!activeWorld) return;
@@ -275,7 +290,9 @@ export const BattleArenaView: React.FC = () => {
             ? activeWorld.studio.pets.find((p) => p.id === card.entityId)?.name
             : card.cardKind === 'equipment'
               ? activeWorld.studio.equipment.find((eq) => eq.id === card.entityId)?.name
-              : activeWorld.studio.cards.find((ch) => ch.id === card.entityId)?.name;
+              : card.cardKind === 'instant'
+                ? (activeWorld.studio.instants ?? []).find((inst) => inst.id === card.entityId)?.name
+                : activeWorld.studio.cards.find((ch) => ch.id === card.entityId)?.name;
         const varName =
           activeWorld.settings.variations.find((v) => v.id === card.variationId)?.name ?? '';
         items.push({
@@ -371,7 +388,7 @@ export const BattleArenaView: React.FC = () => {
       p1Profile.decks.find((d) => d.id === playerDeckId) ??
       buildRosterFallbackDeck(`${p1Profile.name}'s Deck`);
     const partyCandidates = activeLobbyDeck.cards.flatMap((ref) => {
-      if (ref.cardKind === 'equipment') return [];
+      if (ref.cardKind === 'equipment' || ref.cardKind === 'instant') return [];
       const entity =
         ref.cardKind === 'character'
           ? studio.cards.find((c) => c.id === ref.entityId)
@@ -745,7 +762,7 @@ export const BattleArenaView: React.FC = () => {
   };
 
   const handleEndTurn = () => {
-    if (match.winner || match.pendingChoice) return;
+    if (match.winner || match.pendingChoice || match.pendingBlock) return;
     setSelectedHandCard(null);
     setSelectedAttackerId(null);
     setPendingAbility(null);
@@ -824,7 +841,40 @@ export const BattleArenaView: React.FC = () => {
 
   const buildLiveEntityForHandCard = (
     card: BattleCardInstance
-  ): { kind: 'character' | 'pet' | 'equipment'; entity: CharacterCard | PetDef | EquipmentDef } => {
+  ): {
+    kind: 'character' | 'pet' | 'equipment' | 'instant';
+    entity: CharacterCard | PetDef | EquipmentDef | InstantDef;
+  } => {
+    if (card.cardKind === 'instant') {
+      const base = (studio.instants ?? []).find((i) => i.id === card.entityId);
+      return {
+        kind: 'instant',
+        entity: {
+          ...(base ?? {
+            id: card.entityId,
+            name: card.name,
+            lore: '',
+            rarityId: card.rarityId,
+            instantMode: card.instantMode ?? 'immediate',
+            trapTrigger: card.trapTrigger ?? 'opponent_attack',
+            trapDelayTurns: card.trapDelayTurns ?? 1,
+            playCosts: card.playCosts,
+            abilities: card.abilities,
+            tags: [],
+            createdAt: 0,
+          }),
+          name: card.name,
+          image: card.image ?? base?.image,
+          setId: card.setId ?? base?.setId,
+          rarityId: card.rarityId,
+          instantMode: card.instantMode ?? base?.instantMode ?? 'immediate',
+          trapTrigger: card.trapTrigger ?? base?.trapTrigger ?? 'opponent_attack',
+          trapDelayTurns: card.trapDelayTurns ?? base?.trapDelayTurns ?? 1,
+          playCosts: card.playCosts,
+          abilities: card.abilities,
+        },
+      };
+    }
     if (card.cardKind === 'pet') {
       const base = studio.pets.find((p) => p.id === card.entityId);
       return {
@@ -1112,6 +1162,24 @@ export const BattleArenaView: React.FC = () => {
                 <ArrowLeftRight size={9} /> Make Active
               </button>
             )}
+            {ruleset.blockingEnabled !== false && ruleset.blockingMode === 'designated' && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const res = toggleDesignatedBlocker(match, activeSide, unit.instanceId, ruleset);
+                  if (res.error) notify(res.error);
+                  else setMatch(res.match);
+                }}
+                className={`w-full px-1.5 py-0.5 rounded border text-[10px] font-bold inline-flex items-center justify-center gap-1 ${
+                  unit.isDesignatedBlocker
+                    ? 'bg-cyan-500/30 border-cyan-400 text-cyan-100'
+                    : 'bg-slate-800/80 hover:bg-slate-700 border-slate-600 text-slate-300'
+                }`}
+              >
+                <Shield size={9} /> {unit.isDesignatedBlocker ? 'Blocking Active' : 'Designate Blocker'}
+              </button>
+            )}
           </div>
         )}
       </>
@@ -1136,16 +1204,23 @@ export const BattleArenaView: React.FC = () => {
                 : 'opacity-95 hover:opacity-100'
           }`}
         >
-          {ruleset.boardMode === 'active_bench' && unit.isActiveSlot && (
-            <div className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black shadow">
-              ACTIVE
-            </div>
-          )}
-          {tapState.tapped && (
-            <div className="px-1.5 py-0.5 rounded bg-slate-950/90 border border-amber-400/50 text-amber-300 text-[8px] font-extrabold uppercase tracking-wide z-20">
-              Tapped • {tapState.reason}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-1 z-20">
+            {ruleset.boardMode === 'active_bench' && unit.isActiveSlot && (
+              <div className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black shadow">
+                ACTIVE
+              </div>
+            )}
+            {unit.isDesignatedBlocker && (
+              <div className="px-1.5 py-0.5 rounded bg-cyan-500 text-slate-950 text-[8px] font-black uppercase shadow inline-flex items-center gap-0.5">
+                <Shield size={8} /> BLOCKER
+              </div>
+            )}
+            {tapState.tapped && (
+              <div className="px-1.5 py-0.5 rounded bg-slate-950/90 border border-slate-500/70 text-slate-200 text-[8px] font-extrabold uppercase tracking-wide">
+                {tapState.reason}
+              </div>
+            )}
+          </div>
 
           {/* Circular Token Chip */}
           <div
@@ -1251,16 +1326,23 @@ export const BattleArenaView: React.FC = () => {
                 : 'opacity-95 hover:opacity-100'
           }`}
         >
-          {ruleset.boardMode === 'active_bench' && unit.isActiveSlot && (
-            <div className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black shadow">
-              ACTIVE
-            </div>
-          )}
-          {tapState.tapped && (
-            <div className="px-1.5 py-0.5 rounded bg-slate-950/90 border border-amber-400/50 text-amber-300 text-[8px] font-extrabold uppercase tracking-wide z-20">
-              Tapped • {tapState.reason}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-1 z-20">
+            {ruleset.boardMode === 'active_bench' && unit.isActiveSlot && (
+              <div className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black shadow">
+                ACTIVE
+              </div>
+            )}
+            {unit.isDesignatedBlocker && (
+              <div className="px-1.5 py-0.5 rounded bg-cyan-500 text-slate-950 text-[8px] font-black uppercase shadow inline-flex items-center gap-0.5">
+                <Shield size={8} /> BLOCKER
+              </div>
+            )}
+            {tapState.tapped && (
+              <div className="px-1.5 py-0.5 rounded bg-slate-950/90 border border-slate-500/70 text-slate-200 text-[8px] font-extrabold uppercase tracking-wide">
+                {tapState.reason}
+              </div>
+            )}
+          </div>
 
           {/* Animated 2D Battler standing on battlefield with no card box */}
           <div className={`relative w-full flex flex-col items-center ${tapState.tapped ? 'card-tapped' : ''}`}>
@@ -1322,16 +1404,25 @@ export const BattleArenaView: React.FC = () => {
           readyToAttack && isPlayerControllable ? 'ring-1 ring-emerald-400/60 rounded-xl' : ''
         }`}
       >
-        {ruleset.boardMode === 'active_bench' && unit.isActiveSlot && (
-          <div className="absolute -top-2 left-2 z-30 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black shadow">
-            ACTIVE
+        <div className="absolute -top-2 inset-x-1.5 z-30 flex items-center justify-between gap-1 pointer-events-none">
+          <div className="flex items-center gap-1">
+            {ruleset.boardMode === 'active_bench' && unit.isActiveSlot && (
+              <div className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black shadow">
+                ACTIVE
+              </div>
+            )}
+            {unit.isDesignatedBlocker && (
+              <div className="px-1.5 py-0.5 rounded bg-cyan-500 text-slate-950 text-[8px] font-black uppercase shadow inline-flex items-center gap-0.5">
+                <Shield size={8} /> BLOCKER
+              </div>
+            )}
           </div>
-        )}
-        {tapState.tapped && (
-          <div className="absolute -top-2 right-1.5 z-30 px-1.5 py-0.5 rounded bg-slate-950/95 border border-amber-400/60 text-amber-300 text-[8px] font-extrabold uppercase tracking-wide shadow">
-            Tapped • {tapState.reason}
-          </div>
-        )}
+          {tapState.tapped && (
+            <div className="px-1.5 py-0.5 rounded bg-slate-950/95 border border-slate-500/80 text-slate-200 text-[8px] font-extrabold uppercase tracking-wide shadow">
+              {tapState.reason}
+            </div>
+          )}
+        </div>
 
         <div className={tapState.tapped ? 'card-tapped w-full' : 'w-full'}>
           <CardRenderer
@@ -1406,6 +1497,36 @@ export const BattleArenaView: React.FC = () => {
             >
               <Eye size={10} className="text-purple-400" /> Graveyard ({p.graveyard.length})
             </button>
+            {(p.hiddenInstants?.length ?? 0) > 0 && (() => {
+              const hiddenList = p.hiddenInstants ?? [];
+              return (
+                <span
+                  title={
+                    isTopOpponent
+                      ? `${p.name} has ${hiddenList.length} face-down hidden trap instant(s) armed!`
+                      : hiddenList
+                          .map((t) =>
+                            t.trapTrigger === 'turn_delay'
+                              ? `${t.card.name} (${t.turnsRemaining}t left)`
+                              : `${t.card.name} (${t.trapTrigger.replace(/_/g, ' ')})`
+                          )
+                          .join(', ')
+                  }
+                  className="px-2 py-0.5 rounded-md bg-fuchsia-950/80 border border-fuchsia-500/50 text-[10px] font-bold text-fuchsia-200 inline-flex items-center gap-1"
+                >
+                  <EyeOff size={10} className="text-fuchsia-400" />
+                  {isTopOpponent
+                    ? `Hidden Traps (${hiddenList.length})`
+                    : hiddenList
+                        .map((t) =>
+                          t.trapTrigger === 'turn_delay'
+                            ? `${t.card.name} (${t.turnsRemaining}t)`
+                            : `${t.card.name}`
+                        )
+                        .join(' • ')}
+                </span>
+              );
+            })()}
             {isTopOpponent && p.hand.length > 0 && (
               <div className="hidden sm:flex items-center -space-x-4 pl-1" title={`${p.name}'s Hidden Hand`}>
                 {p.hand.slice(0, 6).map((hc) => (
@@ -1503,7 +1624,12 @@ export const BattleArenaView: React.FC = () => {
             <button
               type="button"
               onClick={handleEndTurn}
-              disabled={Boolean(match.winner) || Boolean(match.pendingChoice) || (match.mode === 'ai' && match.activeSide === 'opponent')}
+              disabled={
+                Boolean(match.winner) ||
+                Boolean(match.pendingChoice) ||
+                Boolean(match.pendingBlock) ||
+                (match.mode === 'ai' && match.activeSide === 'opponent')
+              }
               className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold disabled:opacity-40"
             >
               End Turn
@@ -1589,6 +1715,43 @@ export const BattleArenaView: React.FC = () => {
               effect={activeFx.effect}
               abilityName={activeFx.abilityName}
             />
+          )}
+
+          {activeSynergyFx && (
+            <div
+              key={activeSynergyFx.id}
+              data-synergy-fx="true"
+              className="synergy-burst-overlay pointer-events-none absolute inset-0 z-40 flex items-center justify-center"
+            >
+              <div
+                className="px-7 py-5 rounded-2xl border-2 text-center shadow-2xl backdrop-blur-md max-w-md space-y-1.5"
+                style={{
+                  backgroundColor: `${activeSynergyFx.color}28`,
+                  borderColor: activeSynergyFx.color,
+                  boxShadow: `0 0 42px ${activeSynergyFx.color}88`,
+                }}
+              >
+                <div
+                  className="text-[11px] font-black uppercase tracking-[0.25em] inline-flex items-center gap-1.5"
+                  style={{ color: activeSynergyFx.color }}
+                >
+                  <Sparkles size={14} /> Synergy Unleashed! <Sparkles size={14} />
+                </div>
+                <div className="text-2xl font-black text-white drop-shadow">
+                  {activeSynergyFx.synergyName}
+                </div>
+                {activeSynergyFx.label && (
+                  <div className="text-xs font-bold text-slate-100/90">
+                    {activeSynergyFx.label}
+                  </div>
+                )}
+                {activeSynergyFx.autoWin && (
+                  <div className="pt-1 text-sm font-black uppercase tracking-widest text-amber-300">
+                    Instant Victory!
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
           {discardToasts.length > 0 && (
@@ -1794,6 +1957,38 @@ export const BattleArenaView: React.FC = () => {
           {renderPlayerHud(match.player, activeSide === 'opponent')}
         </div>
 
+        {/* Ready Activated Synergies Strip */}
+        {isPlayerControllable && !match.winner && (() => {
+          const readySyns = getReadyActivatedSynergies(match, activeSide, activeWorld);
+          if (readySyns.length === 0) return null;
+          return (
+            <div className="rounded-xl bg-gradient-to-r from-amber-500/15 via-fuchsia-500/15 to-amber-500/15 border border-amber-400/50 p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-amber-200 inline-flex items-center gap-1.5">
+                <Sparkles size={14} className="text-amber-400" />
+                Ready Synergies Available!
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {readySyns.map((syn) => (
+                  <button
+                    key={syn.id}
+                    type="button"
+                    onClick={() => {
+                      const res = triggerActivatedSynergy(match, activeSide, syn.id, ruleset, activeWorld);
+                      if (res.error) notify(res.error);
+                      else setMatch(res.match);
+                    }}
+                    className="px-3 py-1.5 rounded-lg text-xs font-black text-slate-950 shadow-lg inline-flex items-center gap-1.5 transition hover:scale-105"
+                    style={{ backgroundColor: syn.visualEffect?.color || syn.color || '#f59e0b' }}
+                  >
+                    <Sparkles size={12} /> Trigger {syn.name}
+                    {syn.autoWin ? ' (WIN!)' : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Active Player Hand */}
         <div className="rounded-xl bg-[#131826] border border-slate-800 p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1853,7 +2048,11 @@ export const BattleArenaView: React.FC = () => {
                     useExactStats
                     selected={isSelected}
                     onClick={() => {
-                      if (!isPlayerControllable || match.winner) return;
+                      if (!isPlayerControllable || match.winner || match.pendingBlock) return;
+                      if (card.cardKind === 'instant') {
+                        handlePlayDirectOrSummon(card, currentEnemy.board[0]?.instanceId);
+                        return;
+                      }
                       if (card.cardKind === 'equipment') {
                         setSelectedHandCard(isSelected ? null : card);
                         setSelectedAttackerId(null);
@@ -1975,6 +2174,21 @@ export const BattleArenaView: React.FC = () => {
                 box: 'bg-yellow-950/30 border-yellow-800/50 border-l-yellow-400 text-yellow-100',
                 tag: 'RES',
                 icon: <Coins size={11} className="text-yellow-400 shrink-0" />,
+              },
+              instant: {
+                box: 'bg-fuchsia-950/45 border-fuchsia-700/70 border-l-fuchsia-400 text-fuchsia-100 font-semibold',
+                tag: 'INST',
+                icon: <Zap size={11} className="text-fuchsia-300 shrink-0" />,
+              },
+              synergy: {
+                box: 'bg-amber-950/50 border-amber-500/70 border-l-amber-300 text-amber-100 font-bold',
+                tag: 'SYN',
+                icon: <Sparkles size={11} className="text-amber-300 shrink-0" />,
+              },
+              block: {
+                box: 'bg-cyan-950/45 border-cyan-700/70 border-l-cyan-400 text-cyan-100 font-semibold',
+                tag: 'BLK',
+                icon: <Shield size={11} className="text-cyan-300 shrink-0" />,
               },
               system: {
                 box: 'bg-slate-900/80 border-slate-700 border-l-slate-400 text-slate-200',
@@ -2149,6 +2363,84 @@ export const BattleArenaView: React.FC = () => {
                 >
                   Confirm Selection ({pendingSelectedIds.length})
                 </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* INTERACTIVE BLOCKER SELECTION MODAL (PLAYER-ONLY BLOCKING) */}
+      {match.pendingBlock && (() => {
+        const pb = match.pendingBlock;
+        const defenderPlayer = pb.defenderSide === 'player' ? match.player : match.opponent;
+        const eligibleUnits = defenderPlayer.board.filter((u) => pb.eligibleBlockerIds.includes(u.instanceId));
+        return (
+          <div className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+            <div className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-[#131826] border border-cyan-400/60 p-5 space-y-4 shadow-2xl">
+              <div className="border-b border-slate-800 pb-3 flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-black uppercase tracking-wider text-cyan-300 inline-flex items-center gap-1.5">
+                    <Shield size={13} /> Incoming Direct Attack!
+                  </div>
+                  <h3 className="text-lg font-extrabold text-slate-100 mt-0.5">
+                    {pb.attackerName} is attacking {defenderPlayer.name} for {pb.attackDamage} damage!
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Choose a unit below to intercept and block this attack.{' '}
+                    {ruleset.blockingOverflowToPlayer !== false
+                      ? 'Overflow damage beyond the blocker’s HP will carry through to you.'
+                      : 'Overflow damage is absorbed by the blocker (no damage to you).'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = resolvePendingBlock(match, null, ruleset, activeWorld);
+                    if (res.error) notify(res.error);
+                    else setMatch(res.match);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold shadow"
+                >
+                  Do Not Block (-{pb.attackDamage} HP)
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto flex flex-wrap gap-4 justify-center p-2">
+                {eligibleUnits.map((u) => {
+                  const liveU = buildLiveEntityForUnit(u);
+                  const overflow = Math.max(0, pb.attackDamage - u.currentHp);
+                  return (
+                    <div key={u.instanceId} className="flex flex-col items-center gap-2">
+                      <CardRenderer
+                        world={activeWorld}
+                        kind={liveU.kind}
+                        entity={liveU.entity}
+                        variationId={u.variationId}
+                        setIdOverride={u.setId}
+                        size="sm"
+                        disable3D
+                        useExactStats
+                        onClick={() => {
+                          const res = resolvePendingBlock(match, u.instanceId, ruleset, activeWorld);
+                          if (res.error) notify(res.error);
+                          else setMatch(res.match);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = resolvePendingBlock(match, u.instanceId, ruleset, activeWorld);
+                          if (res.error) notify(res.error);
+                          else setMatch(res.match);
+                        }}
+                        className="w-full px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[11px] font-black shadow inline-flex items-center justify-center gap-1"
+                      >
+                        <Shield size={11} /> Block with {u.name}
+                        {overflow > 0 && ruleset.blockingOverflowToPlayer !== false ? ` (${overflow} ovf)` : ''}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

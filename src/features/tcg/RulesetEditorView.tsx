@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Copy, Layers, Package, Plus, Trash2 } from 'lucide-react';
+import { Box, Copy, Layers, Package, Plus, Shield, Trash2 } from 'lucide-react';
+import { CollapsibleSection } from '../../components/common/CollapsibleSection';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
-import { InfoTooltip } from '../../components/common/InfoTooltip';
 import { IconRefPicker } from '../../components/media/MediaPicker';
 import { useGameStore } from '../../store/useGameStore';
 import type {
   BattleRuleset,
   BattleVictoryRewards,
+  BlockingMode,
   BoardMode,
   CardKind,
   CustomResourceDef,
@@ -68,6 +69,10 @@ export const RulesetEditorView: React.FC = () => {
       allowEvolutionInBattle: true,
       allowPetCards: true,
       allowEquipmentCards: true,
+      allowInstantCards: true,
+      blockingEnabled: true,
+      blockingMode: 'player_only',
+      blockingOverflowToPlayer: true,
       victoryRewards: {
         currencies: [{ currencyId: activeWorld.settings.currencies[0]?.id ?? 'cur_gold', amount: 100 }],
         boosterPacks: [],
@@ -230,15 +235,11 @@ export const RulesetEditorView: React.FC = () => {
             </div>
           </div>
 
-          {/* Custom Resources */}
-          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="text-sm font-bold text-slate-100">Custom Resources (Mana, Stamina, Points, etc.)</h4>
-                <p className="text-[11px] text-slate-400">
-                  Define any resources used to pay card/ability costs or track victory points.
-                </p>
-              </div>
+          {/* Custom Resources (collapsible, collapsed by default) */}
+          <CollapsibleSection
+            title={`Custom Resources (${current.resources.length})`}
+            subtitle="Define any resources (Mana, Stamina, Points) used to pay costs or track victory points."
+            headerRight={
               <button
                 type="button"
                 onClick={() => {
@@ -259,8 +260,8 @@ export const RulesetEditorView: React.FC = () => {
               >
                 <Plus size={13} /> Add Resource
               </button>
-            </div>
-
+            }
+          >
             <div className="space-y-3">
               {current.resources.map((res, idx) => {
                 const updateRes = (partial: Partial<CustomResourceDef>) =>
@@ -384,17 +385,13 @@ export const RulesetEditorView: React.FC = () => {
                 );
               })}
             </div>
-          </div>
+          </CollapsibleSection>
 
           {/* Resource Reward Hooks */}
-          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="text-xs font-bold text-amber-300">Automatic Resource / Point Rewards</h4>
-                <p className="text-[11px] text-slate-400">
-                  Optionally grant resources or Victory Points on KOs, direct hits, card plays, or turn starts.
-                </p>
-              </div>
+          <CollapsibleSection
+            title={`Automatic Resource / Point Rewards (${current.resourceRewards.length})`}
+            subtitle="Optionally grant resources or Victory Points on KOs, direct hits, card plays, or turn starts."
+            headerRight={
               <button
                 type="button"
                 onClick={() => {
@@ -410,7 +407,8 @@ export const RulesetEditorView: React.FC = () => {
               >
                 <Plus size={12} /> Add Reward Hook
               </button>
-            </div>
+            }
+          >
             {current.resourceRewards.map((h, idx) => (
               <div key={h.id} className="flex flex-wrap items-center gap-2 bg-slate-900 p-2 rounded border border-slate-800 text-xs">
                 <select
@@ -468,7 +466,7 @@ export const RulesetEditorView: React.FC = () => {
                 </button>
               </div>
             ))}
-          </div>
+          </CollapsibleSection>
 
           {/* TCG Battle Victory Rewards */}
           {(() => {
@@ -485,7 +483,9 @@ export const RulesetEditorView: React.FC = () => {
                 ? activeWorld.studio.pets
                 : kind === 'equipment'
                   ? activeWorld.studio.equipment
-                  : activeWorld.studio.cards;
+                  : kind === 'instant'
+                    ? (activeWorld.studio.instants ?? [])
+                    : activeWorld.studio.cards;
             const getVariationOptions = () =>
               activeWorld.settings.variations.map((v) => ({
                 id: v.id,
@@ -493,17 +493,11 @@ export const RulesetEditorView: React.FC = () => {
               }));
 
             return (
-              <div className="rounded-xl bg-slate-950/60 border border-amber-500/30 p-4 space-y-3">
-                <div>
-                  <h4 className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                    <CurrencyIcon currency={activeWorld.settings.currencies[0]} size={13} /> Victory Rewards
-                    <InfoTooltip text="Awarded to the winning Player Profile after a match using this Ruleset." />
-                  </h4>
-                  <p className="text-[11px] text-slate-400">
-                    Winners earn currencies plus chance-based Booster Packs, Box Sets, and Specific Cards.
-                  </p>
-                </div>
-
+              <CollapsibleSection
+                title="Victory Rewards"
+                icon={<CurrencyIcon currency={activeWorld.settings.currencies[0]} size={13} />}
+                subtitle="Winners earn currencies plus chance-based Booster Packs, Box Sets, and Specific Cards."
+              >
                 <div className="grid md:grid-cols-2 gap-3 text-xs">
                   {/* Currencies */}
                   <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 space-y-2">
@@ -816,6 +810,7 @@ export const RulesetEditorView: React.FC = () => {
                             <option value="character">Card</option>
                             <option value="pet">Comp.</option>
                             <option value="equipment">Gear</option>
+                            <option value="instant">Instant</option>
                           </select>
                           <select
                             value={cr.entityId}
@@ -898,11 +893,71 @@ export const RulesetEditorView: React.FC = () => {
                     })}
                   </div>
                 </div>
-              </div>
+              </CollapsibleSection>
             );
           })()}
 
+          {/* Blocking Mechanics (toggleable across all rulesets) */}
+          <CollapsibleSection
+            title="Blocking Mechanics"
+            icon={<Shield size={14} className="text-sky-400" />}
+            subtitle="Configure how defending cards intercept attacks and whether overflow damage hits the player."
+            badge={
+              <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
+                {current.blockingEnabled !== false
+                  ? (current.blockingMode ?? 'player_only').replace(/_/g, ' ')
+                  : 'Off'}
+              </span>
+            }
+          >
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={current.blockingEnabled !== false}
+                  onChange={(e) => patch({ blockingEnabled: e.target.checked })}
+                />
+                <span className="font-semibold text-slate-200">Enable Blocking Mechanic</span>
+              </label>
+
+              <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={current.blockingEnabled === false}
+                  checked={current.blockingOverflowToPlayer !== false}
+                  onChange={(e) => patch({ blockingOverflowToPlayer: e.target.checked })}
+                />
+                <span className="text-slate-200">Overflow Damage Hits Defending Player (Trample)</span>
+              </label>
+            </div>
+
+            {current.blockingEnabled !== false && (
+              <div className="space-y-1 text-xs">
+                <label className="text-[11px] text-slate-400 block">Blocking Mode</label>
+                <select
+                  value={current.blockingMode ?? 'player_only'}
+                  onChange={(e) => patch({ blockingMode: e.target.value as BlockingMode })}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs"
+                >
+                  <option value="player_only">
+                    Player Chooses Blockers (Default) — Defender chooses a card to absorb incoming direct attacks
+                  </option>
+                  <option value="no_cards_only">
+                    No Cards Only — Direct attacks on player/opponent only allowed when no defending units/tokens remain
+                  </option>
+                  <option value="designated">
+                    Designated Blockers — Mark units on your turn to intercept incoming attacks on the opponent&apos;s next turn
+                  </option>
+                </select>
+              </div>
+            )}
+          </CollapsibleSection>
+
           {/* Numeric Limits & Combat Toggles */}
+          <CollapsibleSection
+            title="Deck Limits, Hand Sizes & Combat Toggles"
+            subtitle="Configure starting HP, deck/hand/board limits, and card type permissions"
+          >
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             {[
               { label: 'Starting HP', key: 'startingPlayerHp' as const },
@@ -957,17 +1012,19 @@ export const RulesetEditorView: React.FC = () => {
               { key: 'allowEvolutionInBattle' as const, label: 'Allow In-Battle Evolutions' },
               { key: 'allowPetCards' as const, label: 'Allow Companion Cards' },
               { key: 'allowEquipmentCards' as const, label: 'Allow Equipment Cards' },
+              { key: 'allowInstantCards' as const, label: 'Allow Instant Cards (Spells & Traps)' },
             ].map((tog) => (
               <label key={tog.key} className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-950/60 border border-slate-800 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={current[tog.key]}
+                  checked={tog.key === 'allowInstantCards' ? current.allowInstantCards !== false : Boolean(current[tog.key])}
                   onChange={(e) => patch({ [tog.key]: e.target.checked })}
                 />
                 <span>{tog.label}</span>
               </label>
             ))}
           </div>
+          </CollapsibleSection>
         </div>
       )}
     </div>

@@ -4,9 +4,12 @@ import {
   canUnitAttack,
   endTurn,
   playCardFromHand,
+  toggleDesignatedBlocker,
+  triggerActivatedSynergy,
   useActivatedAbility,
 } from './battleEngine';
 import {
+  getReadyActivatedSynergies,
   getUnitRoleStat,
   isUnitActionBlocked,
   unitHasTaunt,
@@ -22,9 +25,19 @@ export function performAITurnStep(
   if (match.winner || match.activeSide !== aiSide) {
     return { match, endedTurn: true };
   }
+  if (match.pendingBlock || match.pendingChoice) {
+    return { match, endedTurn: false };
+  }
 
   const aiPlayer = aiSide === 'player' ? match.player : match.opponent;
   const humanPlayer = aiSide === 'player' ? match.opponent : match.player;
+
+  // 0. Trigger any ready Activated Synergies
+  const readySynergies = getReadyActivatedSynergies(match, aiSide, world);
+  if (readySynergies.length > 0) {
+    const res = triggerActivatedSynergy(match, aiSide, readySynergies[0].id, ruleset, world, rng);
+    if (!res.error) return { match: res.match, endedTurn: false };
+  }
 
   // 1. Try evolving or playing affordable cards from hand
   for (const card of aiPlayer.hand) {
@@ -32,6 +45,13 @@ export function performAITurnStep(
       (r) => (card.playCosts[r.id] ?? 0) <= (aiPlayer.resources[r.id] ?? 0)
     );
     if (!canAfford) continue;
+
+    if (card.cardKind === 'instant') {
+      const targetEnemyId = humanPlayer.board[0]?.instanceId;
+      const res = playCardFromHand(match, aiSide, card.instanceId, ruleset, world, targetEnemyId, rng);
+      if (!res.error) return { match: res.match, endedTurn: false };
+      continue;
+    }
 
     if (card.cardKind === 'equipment') {
       if (aiPlayer.board.length === 0) continue;
@@ -103,6 +123,20 @@ export function performAITurnStep(
     }
   }
 
+  // 3.5. In designated blocker mode, designate the tankiest non-blocker unit before ending turn
+  if (
+    ruleset.blockingEnabled !== false &&
+    ruleset.blockingMode === 'designated' &&
+    aiPlayer.board.length > 0 &&
+    !aiPlayer.board.some((u) => u.isDesignatedBlocker)
+  ) {
+    const tank = [...aiPlayer.board].sort((a, b) => b.currentHp - a.currentHp)[0];
+    if (tank) {
+      const res = toggleDesignatedBlocker(match, aiSide, tank.instanceId, ruleset);
+      if (!res.error) return { match: res.match, endedTurn: false };
+    }
+  }
+
   // 4. End AI turn
   return { match: endTurn(match, ruleset, world, rng), endedTurn: true };
 }
@@ -117,17 +151,20 @@ export function runFullAITurn(
   let current = match;
   const collectedFx: NonNullable<MatchState['recentFx']> = [];
   const collectedEvents: NonNullable<MatchState['recentEvents']> = [];
+  const collectedSynergyFx: NonNullable<MatchState['recentSynergyFx']> = [];
   for (let steps = 0; steps < 25; steps++) {
-    if (current.winner || current.activeSide !== aiSide) break;
+    if (current.winner || current.activeSide !== aiSide || current.pendingBlock || current.pendingChoice) break;
     const res = performAITurnStep(current, aiSide, ruleset, world, rng);
     current = res.match;
     if (current.recentFx?.length) collectedFx.push(...current.recentFx);
     if (current.recentEvents?.length) collectedEvents.push(...current.recentEvents);
+    if (current.recentSynergyFx?.length) collectedSynergyFx.push(...current.recentSynergyFx);
     if (res.endedTurn) break;
   }
   return {
     ...current,
     recentFx: collectedFx,
     recentEvents: collectedEvents,
+    recentSynergyFx: collectedSynergyFx,
   };
 }

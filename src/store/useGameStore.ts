@@ -5,11 +5,13 @@ import { normalizeCareerStats, normalizeWorldData } from '../data/normalizeWorld
 import { createSampleUniverse } from '../data/sampleUniverse';
 import {
   evaluateHaggleOffer,
+  estimateCardValue,
   generateNpcMarketListings,
   generateNpcTradeRequests,
   simulateNpcAuctionRound,
   simulateNpcTradeFills,
 } from '../engine/marketEngine';
+import { calculateGradingCost, getGradingConfig, rollCardGrade } from '../engine/gradingEngine';
 import {
   addEntryToCollectionList,
   addProfileCurrencySpent,
@@ -32,6 +34,7 @@ import type {
   BoardMode,
   BoosterPackDef,
   BoxSetDef,
+  CardGradeRecord,
   CardKind,
   CharacterCard,
   ChronicleEntry,
@@ -44,12 +47,14 @@ import type {
   Faction,
   FactionWarDef,
   ImageRef,
+  InstantDef,
   MarketAssetSpec,
   MarketListing,
   MarketTradeRequest,
   PackPullItem,
   PetDef,
   Relationship,
+  SynergyDef,
   TournamentDef,
   WorldBossDef,
   WorldData,
@@ -94,6 +99,10 @@ interface GameStoreState {
   deletePet: (petId: string) => void;
   upsertEquipment: (eq: EquipmentDef) => void;
   deleteEquipment: (eqId: string) => void;
+  upsertInstant: (instant: InstantDef) => void;
+  deleteInstant: (instantId: string) => void;
+  upsertSynergy: (synergy: SynergyDef) => void;
+  deleteSynergy: (synergyId: string) => void;
 
   // Profile, Economy & Champion actions
   switchProfile: (profileId: string) => void;
@@ -152,6 +161,15 @@ interface GameStoreState {
     promoLabel?: string
   ) => void;
   setCollectionQuantity: (entryId: string, qty: number) => void;
+  gradeCollectionCard: (entryId: string) => {
+    ok: boolean;
+    error?: string;
+    gradedEntry?: CollectionEntry;
+    grade?: CardGradeRecord;
+    costPaid?: number;
+    currencyId?: string;
+    deteriorationSteps?: number;
+  };
   upsertBinder: (binder: CollectionBinderDef) => void;
   deleteBinder: (binderId: string) => void;
   upsertDeck: (deck: DeckDef) => void;
@@ -249,6 +267,9 @@ function getListingLabel(listing: MarketListing, world: WorldData): string {
   if (listing.cardKind === 'pet') {
     return world.studio.pets.find((p) => p.id === listing.entityId)?.name ?? 'Companion Card';
   }
+  if (listing.cardKind === 'instant') {
+    return (world.studio.instants ?? []).find((i) => i.id === listing.entityId)?.name ?? 'Instant Card';
+  }
   return world.studio.equipment.find((e) => e.id === listing.entityId)?.name ?? 'Equipment Card';
 }
 
@@ -261,6 +282,7 @@ function matchCollectionEntry(
   if (entry.variationId !== (spec.variationId ?? defaultVarId)) return false;
   if ((entry.setId ?? '') !== (spec.setId ?? '')) return false;
   if ((entry.promoLabel ?? '') !== (spec.promoLabel ?? '')) return false;
+  if ((entry.grade?.certNumber ?? '') !== (spec.grade?.certNumber ?? '')) return false;
   return true;
 }
 
@@ -285,7 +307,7 @@ function hasAssetsInProfile(
   for (const s of specs) {
     const qty = Math.max(1, s.quantity);
     if (s.itemType === 'card' && s.cardKind && s.entityId) {
-      const k = `${s.cardKind}:${s.entityId}:${s.variationId ?? defaultVarId}:${s.setId ?? ''}:${s.promoLabel ?? ''}`;
+      const k = `${s.cardKind}:${s.entityId}:${s.variationId ?? defaultVarId}:${s.setId ?? ''}:${s.promoLabel ?? ''}:${s.grade?.certNumber ?? ''}`;
       const existing = cardNeed.get(k);
       if (existing) existing.qty += qty;
       else cardNeed.set(k, { spec: s, qty });
@@ -415,7 +437,8 @@ function deliverAssetSpecsToProfile(
           qty,
           'direct',
           s.promoStatBoosts,
-          s.promoLabel
+          s.promoLabel,
+          s.grade
         );
       }
     }
@@ -457,6 +480,7 @@ function listingToAssetSpecs(listing: MarketListing): MarketAssetSpec[] {
       setId: listing.setId,
       promoStatBoosts: listing.promoStatBoosts,
       promoLabel: listing.promoLabel,
+      grade: listing.grade,
       packId: listing.packId,
       boxId: listing.boxId,
       quantity: Math.max(1, listing.quantity),
@@ -750,6 +774,54 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       studio: {
         ...w.studio,
         equipment: w.studio.equipment.filter((e) => e.id !== eqId),
+      },
+    }));
+  },
+
+  upsertInstant: (instant) => {
+    get().updateWorld((w) => {
+      const list = w.studio.instants ?? [];
+      const exists = list.some((i) => i.id === instant.id);
+      return {
+        ...w,
+        studio: {
+          ...w.studio,
+          instants: exists ? list.map((i) => (i.id === instant.id ? instant : i)) : [...list, instant],
+        },
+      };
+    });
+  },
+
+  deleteInstant: (instantId) => {
+    get().updateWorld((w) => ({
+      ...w,
+      studio: {
+        ...w.studio,
+        instants: (w.studio.instants ?? []).filter((i) => i.id !== instantId),
+      },
+    }));
+  },
+
+  upsertSynergy: (synergy) => {
+    get().updateWorld((w) => {
+      const list = w.studio.synergies ?? [];
+      const exists = list.some((s) => s.id === synergy.id);
+      return {
+        ...w,
+        studio: {
+          ...w.studio,
+          synergies: exists ? list.map((s) => (s.id === synergy.id ? synergy : s)) : [...list, synergy],
+        },
+      };
+    });
+  },
+
+  deleteSynergy: (synergyId) => {
+    get().updateWorld((w) => ({
+      ...w,
+      studio: {
+        ...w.studio,
+        synergies: (w.studio.synergies ?? []).filter((s) => s.id !== synergyId),
       },
     }));
   },
@@ -1072,6 +1144,98 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             : w.tcg.collection.map((e) => (e.id === entryId ? { ...e, quantity: qty } : e)),
       },
     }));
+  },
+
+  gradeCollectionCard: (entryId) => {
+    const current = get().activeWorld;
+    if (!current) return { ok: false, error: 'No active world.' };
+    const cfg = getGradingConfig(current);
+    if (!cfg.enabled) return { ok: false, error: 'Card grading is disabled in World Settings.' };
+    const entry = current.tcg.collection.find((e) => e.id === entryId);
+    if (!entry || entry.quantity <= 0) return { ok: false, error: 'Card not found in collection.' };
+    if (entry.grade) return { ok: false, error: 'This card is already graded and sealed in a slab.' };
+
+    const activeProf = getActiveProfile(current);
+    const ungradedValue = estimateCardValue(
+      entry.cardKind,
+      entry.entityId,
+      entry.variationId,
+      current,
+      entry.promoStatBoosts
+    );
+    const costInfo = calculateGradingCost(entry.cardKind, entry.entityId, ungradedValue, current);
+    const isSandbox = current.settings.featureToggles.sandboxFreeMode;
+    const costPaid = isSandbox ? 0 : costInfo.totalCost;
+
+    if (!isSandbox) {
+      const bal = activeProf.currencies[costInfo.currencyId] ?? 0;
+      if (bal < costPaid) {
+        const curName =
+          current.settings.currencies.find((c) => c.id === costInfo.currencyId)?.name ?? 'Currency';
+        return { ok: false, error: `Needs ${costPaid} ${curName} to grade this card (you have ${bal}).` };
+      }
+    }
+
+    const { grade, deteriorationSteps } = rollCardGrade(entry, current);
+    let createdEntry: CollectionEntry | undefined;
+
+    get().updateWorld((w) => {
+      let nextCol = w.tcg.collection
+        .map((e) => (e.id === entryId ? { ...e, quantity: e.quantity - 1 } : e))
+        .filter((e) => e.quantity > 0);
+      nextCol = addEntryToCollectionList(
+        nextCol,
+        entry.cardKind,
+        entry.entityId,
+        entry.variationId,
+        entry.setId,
+        1,
+        'direct',
+        entry.promoStatBoosts,
+        entry.promoLabel,
+        grade
+      );
+      createdEntry = nextCol.find((e) => e.grade?.certNumber === grade.certNumber);
+
+      const nextProfiles = w.profiles.map((p) => {
+        if (p.id !== w.activeProfileId) return p;
+        const nextCur = { ...p.currencies };
+        let nextCareer = normalizeCareerStats(p.careerStats, p.pullHistory.length);
+        if (costPaid > 0) {
+          nextCur[costInfo.currencyId] = Math.max(0, (nextCur[costInfo.currencyId] ?? 0) - costPaid);
+          nextCareer = addProfileCurrencySpent(
+            nextCareer,
+            costInfo.currencyId,
+            costPaid,
+            p.pullHistory.length
+          );
+        }
+        return {
+          ...p,
+          currencies: nextCur,
+          careerStats: nextCareer,
+          collection: nextCol,
+        };
+      });
+
+      return {
+        ...w,
+        profiles: nextProfiles,
+        tcg: {
+          ...w.tcg,
+          collection: nextCol,
+        },
+      };
+    });
+
+    return {
+      ok: true,
+      gradedEntry: createdEntry,
+      grade,
+      costPaid,
+      currencyId: costInfo.currencyId,
+      deteriorationSteps,
+    };
   },
 
   upsertBinder: (binder) => {

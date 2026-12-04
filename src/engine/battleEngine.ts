@@ -13,9 +13,14 @@ import {
   activateSpecificAbility,
   appendLog,
   applyDamageToUnit,
+  checkHiddenInstants,
+  checkSynergySatisfied,
   createUnitFromCardInstance,
+  evaluateAutoSynergies,
   evaluateCondition,
   executeChoiceAction,
+  executeInstantCard,
+  executeSynergyDef,
   findStatIdByRole,
   getUnitEffectiveStat,
   getUnitLifestealPct,
@@ -25,6 +30,7 @@ import {
   processTurnStartStatuses,
   pushToGraveyard,
   removeUntargetableOnAttack,
+  triggerCardTypePlayedAbilities,
   triggerUnitAbilities,
   unitHasTaunt,
 } from './abilityEngine';
@@ -76,6 +82,16 @@ function buildDeckInstances(
             for (const cab of cls.abilities) {
               if (!mergedAbilities.some((a) => a.id === cab.id)) {
                 mergedAbilities.push(deepClone(cab));
+              }
+            }
+          }
+        }
+        if (world.settings.featureToggles.races && card.raceId) {
+          const race = world.settings.races.find((r) => r.id === card.raceId);
+          if (race?.abilities && race.abilities.length > 0) {
+            for (const rab of race.abilities) {
+              if (!mergedAbilities.some((a) => a.id === rab.id)) {
+                mergedAbilities.push(deepClone(rab));
               }
             }
           }
@@ -160,6 +176,30 @@ function buildDeckInstances(
           abilities: deepClone(eq.abilities),
           slotId: eq.slotId,
         });
+      } else if (
+        ref.cardKind === 'instant' &&
+        ruleset.allowInstantCards !== false &&
+        world.settings.featureToggles.instants !== false
+      ) {
+        const inst = (world.studio.instants ?? []).find((x) => x.id === ref.entityId);
+        if (!inst) continue;
+        instances.push({
+          instanceId: makeId('bc'),
+          cardKind: 'instant',
+          entityId: inst.id,
+          variationId: ref.variationId,
+          setId: inst.setId,
+          name: inst.name,
+          image: inst.image,
+          rarityId: inst.rarityId,
+          traitIds: [],
+          playCosts: { ...inst.playCosts },
+          stats: {},
+          abilities: deepClone(inst.abilities),
+          instantMode: inst.instantMode,
+          trapDelayTurns: inst.trapDelayTurns,
+          trapTrigger: inst.trapTrigger,
+        });
       }
     }
   }
@@ -196,7 +236,10 @@ function initPlayerState(
       for (const wantedId of startingIds) {
         if (board.length >= partyLimit) break;
         const matchIdx = pool.findIndex(
-          (c) => c.cardKind !== 'equipment' && (c.instanceId === wantedId || c.entityId === wantedId)
+          (c) =>
+            c.cardKind !== 'equipment' &&
+            c.cardKind !== 'instant' &&
+            (c.instanceId === wantedId || c.entityId === wantedId)
         );
         if (matchIdx >= 0) {
           const [picked] = pool.splice(matchIdx, 1);
@@ -206,7 +249,7 @@ function initPlayerState(
       remaining.push(...pool);
     } else {
       for (const c of pool) {
-        if (c.cardKind !== 'equipment' && board.length < partyLimit) {
+        if (c.cardKind !== 'equipment' && c.cardKind !== 'instant' && board.length < partyLimit) {
           board.push(createUnitFromCardInstance(c, 1, world, board.length === 0));
         } else {
           remaining.push(c);
@@ -230,6 +273,7 @@ function initPlayerState(
       hand,
       board,
       graveyard: [],
+      hiddenInstants: [],
     };
   }
 
@@ -251,6 +295,7 @@ function initPlayerState(
     hand,
     board,
     graveyard: [],
+    hiddenInstants: [],
   };
 }
 
@@ -294,6 +339,9 @@ export function createMatch(
     log: [],
     recentFx: [],
     recentEvents: [],
+    recentSynergyFx: [],
+    triggeredSynergyIds: [],
+    pendingBlock: null,
   };
 
   appendLog(
@@ -312,6 +360,10 @@ export function createMatch(
       triggerUnitAbilities('on_play', u, 'opponent', undefined, match, world, ruleset, rng);
     }
   }
+
+  evaluateAutoSynergies('player', match, world, ruleset, rng);
+  evaluateAutoSynergies('opponent', match, world, ruleset, rng);
+  checkWinCondition(match, ruleset);
 
   return match;
 }
@@ -367,6 +419,7 @@ function cleanupDefeatedUnits(
       }
 
       triggerUnitAbilities('on_defeat', unit, side, undefined, match, world, ruleset, rng);
+      checkHiddenInstants('friendly_unit_defeated', side, match, world, ruleset, rng);
 
       if (!unit.selfDestroyed) {
         enemy.koCount += 1;
@@ -478,8 +531,9 @@ export function checkWinCondition(match: MatchState, ruleset: BattleRuleset): vo
       match.winReason = `${match.opponent.name} scored ${ruleset.targetKoCount} KOs!`;
     }
   } else if (ruleset.winCondition === 'eliminate_all_units') {
-    const pLeft = match.player.board.length + match.player.hand.filter((c) => c.cardKind !== 'equipment').length + match.player.deck.filter((c) => c.cardKind !== 'equipment').length;
-    const oLeft = match.opponent.board.length + match.opponent.hand.filter((c) => c.cardKind !== 'equipment').length + match.opponent.deck.filter((c) => c.cardKind !== 'equipment').length;
+    const isUnitCard = (c: BattleCardInstance) => c.cardKind !== 'equipment' && c.cardKind !== 'instant';
+    const pLeft = match.player.board.length + match.player.hand.filter(isUnitCard).length + match.player.deck.filter(isUnitCard).length;
+    const oLeft = match.opponent.board.length + match.opponent.hand.filter(isUnitCard).length + match.opponent.deck.filter(isUnitCard).length;
     if (oLeft === 0 && pLeft === 0) {
       match.winner = 'draw';
       match.winReason = 'Both parties were eliminated!';
@@ -536,6 +590,7 @@ export function playCardFromHand(
   const match = deepClone(prevMatch);
   match.recentFx = [];
   match.recentEvents = [];
+  match.recentSynergyFx = [];
   const owner = side === 'player' ? match.player : match.opponent;
   const cardIdx = owner.hand.findIndex((c) => c.instanceId === handInstanceId);
   if (cardIdx < 0) return { match: prevMatch, error: 'Card not found in hand.' };
@@ -544,6 +599,44 @@ export function playCardFromHand(
   const costCheck = canPayPlayCosts(owner, card.playCosts, ruleset);
   if (!costCheck.ok) {
     return { match: prevMatch, error: `Needs ${costCheck.needed} ${costCheck.missingName}.` };
+  }
+
+  // Instant card (Immediate spell or Hidden Trap)
+  if (card.cardKind === 'instant') {
+    if (ruleset.allowInstantCards === false || world.settings.featureToggles.instants === false) {
+      return { match: prevMatch, error: 'Instant cards are disabled in this ruleset.' };
+    }
+    deductPlayCosts(owner, card.playCosts, ruleset);
+    owner.hand.splice(cardIdx, 1);
+
+    if (card.instantMode === 'trap') {
+      if (!owner.hiddenInstants) owner.hiddenInstants = [];
+      owner.hiddenInstants.push({
+        instanceId: card.instanceId,
+        card,
+        setTurn: match.turn,
+        turnsRemaining: Math.max(1, card.trapDelayTurns ?? 2),
+        trapTrigger: card.trapTrigger ?? 'turn_delay',
+        ownerSide: side,
+      });
+      appendLog(
+        match,
+        side,
+        `${owner.name} placed a hidden Instant face-down.`,
+        'instant',
+        { sourceCardName: 'Hidden Instant', sourceCardKind: 'instant' }
+      );
+    } else {
+      executeInstantCard(card, side, targetId, match, world, ruleset, rng, false);
+    }
+
+    grantResourceReward(owner, 'on_card_play', ruleset, match);
+    triggerCardTypePlayedAbilities('instant', side, match, world, ruleset, rng);
+    checkHiddenInstants('opponent_play_card', side, match, world, ruleset, rng);
+    evaluateAutoSynergies(side, match, world, ruleset, rng);
+    cleanupDefeatedUnits(match, world, ruleset, rng);
+    checkWinCondition(match, ruleset);
+    return { match };
   }
 
   // Equipment card attaches to a friendly board unit
@@ -627,6 +720,9 @@ export function playCardFromHand(
       targetUnit.selfDestroyed = tempUnit.selfDestroyed;
     }
 
+    triggerCardTypePlayedAbilities('equipment', side, match, world, ruleset, rng);
+    checkHiddenInstants('opponent_play_card', side, match, world, ruleset, rng);
+    evaluateAutoSynergies(side, match, world, ruleset, rng);
     cleanupDefeatedUnits(match, world, ruleset, rng);
     checkWinCondition(match, ruleset);
     return { match };
@@ -692,6 +788,9 @@ export function playCardFromHand(
       grantResourceReward(owner, 'on_card_play', ruleset, match);
       triggerUnitAbilities('on_evolve', baseUnit, side, undefined, match, world, ruleset, rng);
       triggerUnitAbilities('on_play', baseUnit, side, undefined, match, world, ruleset, rng);
+      triggerCardTypePlayedAbilities('character', side, match, world, ruleset, rng);
+      checkHiddenInstants('opponent_play_card', side, match, world, ruleset, rng);
+      evaluateAutoSynergies(side, match, world, ruleset, rng);
       cleanupDefeatedUnits(match, world, ruleset, rng);
       checkWinCondition(match, ruleset);
       return { match };
@@ -740,6 +839,9 @@ export function playCardFromHand(
   });
   grantResourceReward(owner, 'on_card_play', ruleset, match);
   triggerUnitAbilities('on_play', newUnit, side, targetId, match, world, ruleset, rng);
+  triggerCardTypePlayedAbilities(card.cardKind, side, match, world, ruleset, rng);
+  checkHiddenInstants('opponent_play_card', side, match, world, ruleset, rng);
+  evaluateAutoSynergies(side, match, world, ruleset, rng);
   cleanupDefeatedUnits(match, world, ruleset, rng);
   checkWinCondition(match, ruleset);
   return { match };
@@ -782,6 +884,234 @@ export function canUnitAttack(
   return { ok: true };
 }
 
+function getEligibleBlockers(defenderPlayer: PlayerBattleState, world: WorldData): BattleUnit[] {
+  return defenderPlayer.board.filter((u) => u.currentHp > 0 && !isUnitUntargetable(u, world.settings));
+}
+
+function applyBlockedAttackDamage(
+  match: MatchState,
+  attackerSide: 'player' | 'opponent',
+  attacker: BattleUnit,
+  blocker: BattleUnit,
+  rawAttackDamage: number,
+  ruleset: BattleRuleset,
+  world: WorldData,
+  rng: () => number
+): void {
+  const defenderSide: 'player' | 'opponent' = attackerSide === 'player' ? 'opponent' : 'player';
+  const defenderPlayer = defenderSide === 'player' ? match.player : match.opponent;
+  const overflowToPlayer = ruleset.blockingOverflowToPlayer !== false;
+
+  appendLog(
+    match,
+    defenderSide,
+    `${blocker.name} blocked ${attacker.name}'s attack!`,
+    'block',
+    { sourceCardName: blocker.name, sourceCardKind: blocker.cardKind }
+  );
+  if (!match.recentEvents) match.recentEvents = [];
+  match.recentEvents.push({
+    id: makeId('ev'),
+    kind: 'block',
+    side: defenderSide,
+    unitId: blocker.instanceId,
+    targetUnitId: attacker.instanceId,
+    cardName: blocker.name,
+    targetName: attacker.name,
+    damage: rawAttackDamage,
+    createdAt: Date.now(),
+  });
+
+  const mult = getElementalMultiplier(attacker.elementId, blocker.elementId, ruleset, world);
+  const effectiveAttack = Math.max(1, Math.round(rawAttackDamage * mult));
+  const hpBefore = blocker.currentHp;
+  const dealt = applyDamageToUnit(blocker, effectiveAttack, world.settings, match, false);
+  const overflow = Math.max(0, effectiveAttack - hpBefore);
+
+  appendLog(
+    match,
+    attackerSide,
+    `${attacker.name} dealt ${dealt} blocked damage to ${blocker.name}.`,
+    'damage',
+    { sourceCardName: attacker.name, sourceCardKind: attacker.cardKind }
+  );
+
+  if (overflow > 0 && blocker.currentHp <= 0) {
+    if (overflowToPlayer) {
+      defenderPlayer.hp = Math.max(0, defenderPlayer.hp - overflow);
+      appendLog(
+        match,
+        attackerSide,
+        `${overflow} overflow damage pierced through ${blocker.name} to ${defenderPlayer.name}!`,
+        'damage',
+        { sourceCardName: attacker.name, sourceCardKind: attacker.cardKind }
+      );
+    } else {
+      appendLog(
+        match,
+        defenderSide,
+        `${blocker.name} absorbed all ${overflow} overflow damage!`,
+        'block',
+        { sourceCardName: blocker.name, sourceCardKind: blocker.cardKind }
+      );
+    }
+  }
+
+  const lsPct = getUnitLifestealPct(attacker, world.settings);
+  if (lsPct > 0 && dealt > 0) {
+    const heal = Math.max(1, Math.round((dealt * lsPct) / 100));
+    attacker.currentHp = Math.min(attacker.maxHp, attacker.currentHp + heal);
+    appendLog(match, attackerSide, `${attacker.name} healed ${heal} HP via Lifesteal.`, 'heal');
+  }
+
+  if (blocker.currentHp > 0) {
+    triggerUnitAbilities('on_damaged', blocker, defenderSide, attacker.instanceId, match, world, ruleset, rng);
+    checkHiddenInstants('friendly_unit_damaged', defenderSide, match, world, ruleset, rng, attacker.instanceId);
+    if (ruleset.boardMode === 'lane_tcg') {
+      const counterAtk = getUnitRoleStat(blocker, 'attack', world.settings, 0);
+      if (counterAtk > 0) {
+        const counterDealt = applyDamageToUnit(attacker, Math.floor(counterAtk * 0.5), world.settings, match, false);
+        appendLog(
+          match,
+          defenderSide,
+          `${blocker.name} counter-struck ${attacker.name} for ${counterDealt} damage.`,
+          'damage',
+          { sourceCardName: blocker.name, sourceCardKind: blocker.cardKind }
+        );
+      }
+    }
+  }
+}
+
+export function toggleDesignatedBlocker(
+  prevMatch: MatchState,
+  side: 'player' | 'opponent',
+  unitId: string,
+  ruleset: BattleRuleset
+): { match: MatchState; error?: string } {
+  if (prevMatch.winner || prevMatch.activeSide !== side) {
+    return { match: prevMatch, error: 'Not your active turn.' };
+  }
+  if (ruleset.blockingEnabled === false || ruleset.blockingMode !== 'designated') {
+    return { match: prevMatch, error: 'Designated blockers are only enabled when Blocking Mode is set to Designated.' };
+  }
+  const match = deepClone(prevMatch);
+  const owner = side === 'player' ? match.player : match.opponent;
+  const unit = owner.board.find((u) => u.instanceId === unitId);
+  if (!unit) return { match: prevMatch, error: 'Unit not found.' };
+
+  unit.isDesignatedBlocker = !unit.isDesignatedBlocker;
+  appendLog(
+    match,
+    side,
+    unit.isDesignatedBlocker
+      ? `${unit.name} took a Blocking stance for the next enemy turn.`
+      : `${unit.name} stood down from Blocking.`,
+    'block',
+    { sourceCardName: unit.name, sourceCardKind: unit.cardKind }
+  );
+  return { match };
+}
+
+export function resolvePendingBlock(
+  prevMatch: MatchState,
+  blockerUnitId: string | null,
+  ruleset: BattleRuleset,
+  world: WorldData,
+  rng: () => number = Math.random
+): { match: MatchState; error?: string } {
+  const pb = prevMatch.pendingBlock;
+  if (!pb) return { match: prevMatch, error: 'No pending block decision.' };
+
+  const match = deepClone(prevMatch);
+  match.recentFx = [];
+  match.recentEvents = [];
+  match.recentSynergyFx = [];
+  match.pendingBlock = null;
+
+  const attackerOwner = pb.attackerSide === 'player' ? match.player : match.opponent;
+  const defenderOwner = pb.defenderSide === 'player' ? match.player : match.opponent;
+  const attacker = attackerOwner.board.find((u) => u.instanceId === pb.attackerUnitId);
+
+  if (!attacker) {
+    return { match };
+  }
+
+  const blocker = blockerUnitId
+    ? defenderOwner.board.find((u) => u.instanceId === blockerUnitId && pb.eligibleBlockerIds.includes(u.instanceId))
+    : undefined;
+
+  if (blocker) {
+    applyBlockedAttackDamage(match, pb.attackerSide, attacker, blocker, pb.attackDamage, ruleset, world, rng);
+  } else {
+    defenderOwner.hp = Math.max(0, defenderOwner.hp - pb.attackDamage);
+    appendLog(
+      match,
+      pb.attackerSide,
+      `${attacker.name} struck ${defenderOwner.name} directly for ${pb.attackDamage} damage (unblocked)!`,
+      'damage',
+      { sourceCardName: attacker.name, sourceCardKind: attacker.cardKind }
+    );
+    match.recentEvents.push({
+      id: makeId('ev'),
+      kind: 'attack',
+      side: pb.attackerSide,
+      unitId: attacker.instanceId,
+      cardName: attacker.name,
+      targetName: defenderOwner.name,
+      damage: pb.attackDamage,
+      createdAt: Date.now(),
+    });
+    const lsPct = getUnitLifestealPct(attacker, world.settings);
+    if (lsPct > 0 && pb.attackDamage > 0) {
+      const heal = Math.max(1, Math.round((pb.attackDamage * lsPct) / 100));
+      attacker.currentHp = Math.min(attacker.maxHp, attacker.currentHp + heal);
+      appendLog(match, pb.attackerSide, `${attacker.name} drained ${heal} HP (Lifesteal).`, 'heal');
+    }
+    grantResourceReward(attackerOwner, 'on_direct_attack', ruleset, match);
+  }
+
+  cleanupDefeatedUnits(match, world, ruleset, rng);
+  evaluateAutoSynergies('player', match, world, ruleset, rng);
+  evaluateAutoSynergies('opponent', match, world, ruleset, rng);
+  checkWinCondition(match, ruleset);
+  return { match };
+}
+
+export function triggerActivatedSynergy(
+  prevMatch: MatchState,
+  side: 'player' | 'opponent',
+  synergyId: string,
+  ruleset: BattleRuleset,
+  world: WorldData,
+  rng: () => number = Math.random
+): { match: MatchState; error?: string } {
+  if (prevMatch.winner || prevMatch.activeSide !== side) {
+    return { match: prevMatch, error: 'Not your active turn.' };
+  }
+  const syn = (world.studio.synergies ?? []).find((s) => s.id === synergyId);
+  if (!syn || syn.triggerMode !== 'activated') {
+    return { match: prevMatch, error: 'Activated synergy not found.' };
+  }
+  const key = `${side}:${syn.id}`;
+  if (syn.triggerOncePerMatch !== false && (prevMatch.triggeredSynergyIds ?? []).includes(key)) {
+    return { match: prevMatch, error: 'This synergy has already been triggered in this match.' };
+  }
+  const player = side === 'player' ? prevMatch.player : prevMatch.opponent;
+  if (!checkSynergySatisfied(syn, player)) {
+    return { match: prevMatch, error: 'Required cards for this synergy are not currently in play.' };
+  }
+
+  const match = deepClone(prevMatch);
+  match.recentFx = [];
+  match.recentEvents = [];
+  match.recentSynergyFx = [];
+  executeSynergyDef(syn, side, match, world, ruleset, rng);
+  cleanupDefeatedUnits(match, world, ruleset, rng);
+  checkWinCondition(match, ruleset);
+  return { match };
+}
+
 export function attackTarget(
   prevMatch: MatchState,
   side: 'player' | 'opponent',
@@ -794,11 +1124,16 @@ export function attackTarget(
   if (prevMatch.winner || prevMatch.activeSide !== side) {
     return { match: prevMatch, error: 'Not your active turn.' };
   }
+  if (prevMatch.pendingBlock) {
+    return { match: prevMatch, error: 'Resolve the pending blocker choice first.' };
+  }
   const match = deepClone(prevMatch);
   match.recentFx = [];
   match.recentEvents = [];
+  match.recentSynergyFx = [];
   const owner = side === 'player' ? match.player : match.opponent;
   const enemy = side === 'player' ? match.opponent : match.player;
+  const defenderSide: 'player' | 'opponent' = side === 'player' ? 'opponent' : 'player';
 
   const attacker = owner.board.find((u) => u.instanceId === attackerUnitId);
   if (!attacker) return { match: prevMatch, error: 'Attacker not found.' };
@@ -807,11 +1142,20 @@ export function attackTarget(
   if (!atkCheck.ok) return { match: prevMatch, error: atkCheck.reason };
 
   const atkPower = getUnitRoleStat(attacker, 'attack', world.settings, 1);
+  const blockingEnabled = ruleset.blockingEnabled !== false;
+  const blockingMode = ruleset.blockingMode ?? 'player_only';
+  const eligibleBlockers = getEligibleBlockers(enemy, world);
 
   if (target === 'player') {
     const hasTaunt = enemy.board.some((u) => unitHasTaunt(u, world.settings));
     if (hasTaunt) {
       return { match: prevMatch, error: 'Must attack enemy units with Taunt first.' };
+    }
+    if (blockingEnabled && blockingMode === 'no_cards_only' && eligibleBlockers.length > 0) {
+      return {
+        match: prevMatch,
+        error: 'Cannot attack directly while defending cards or tokens are on the field.',
+      };
     }
     if (!ruleset.allowDirectPlayerAttack && enemy.board.length > 0) {
       return { match: prevMatch, error: 'Direct player attacks are blocked while enemy units remain.' };
@@ -820,6 +1164,58 @@ export function attackTarget(
     attacker.hasAttackedThisTurn = true;
     removeUntargetableOnAttack(attacker, world.settings);
     triggerUnitAbilities('on_attack', attacker, side, undefined, match, world, ruleset, rng);
+    checkHiddenInstants('opponent_attack', side, match, world, ruleset, rng, attacker.instanceId);
+
+    if (attacker.currentHp <= 0) {
+      cleanupDefeatedUnits(match, world, ruleset, rng);
+      checkWinCondition(match, ruleset);
+      return { match };
+    }
+
+    if (blockingEnabled && blockingMode === 'designated') {
+      const designated = eligibleBlockers.find((u) => u.isDesignatedBlocker && u.currentHp > 0);
+      if (designated) {
+        applyBlockedAttackDamage(match, side, attacker, designated, atkPower, ruleset, world, rng);
+        cleanupDefeatedUnits(match, world, ruleset, rng);
+        checkWinCondition(match, ruleset);
+        return { match };
+      }
+    }
+
+    if (blockingEnabled && blockingMode === 'player_only' && eligibleBlockers.length > 0) {
+      const isHumanDefender = match.mode === 'hotseat' || defenderSide === 'player';
+      if (isHumanDefender) {
+        match.pendingBlock = {
+          id: makeId('blk'),
+          attackerSide: side,
+          defenderSide,
+          attackerUnitId: attacker.instanceId,
+          attackerName: attacker.name,
+          attackDamage: atkPower,
+          target: 'player',
+          eligibleBlockerIds: eligibleBlockers.map((u) => u.instanceId),
+        };
+        appendLog(
+          match,
+          side,
+          `${attacker.name} declared a direct attack (${atkPower} DMG) — awaiting ${enemy.name}'s blocker choice.`,
+          'block',
+          { sourceCardName: attacker.name, sourceCardKind: attacker.cardKind }
+        );
+        return { match };
+      }
+      const sortedBlockers = [...eligibleBlockers].sort((a, b) => b.currentHp - a.currentHp);
+      const shouldBlock =
+        enemy.hp <= atkPower ||
+        atkPower >= Math.max(4, Math.floor(enemy.maxHp * 0.25)) ||
+        sortedBlockers[0].currentHp > atkPower;
+      if (shouldBlock && sortedBlockers[0]) {
+        applyBlockedAttackDamage(match, side, attacker, sortedBlockers[0], atkPower, ruleset, world, rng);
+        cleanupDefeatedUnits(match, world, ruleset, rng);
+        checkWinCondition(match, ruleset);
+        return { match };
+      }
+    }
 
     enemy.hp = Math.max(0, enemy.hp - atkPower);
     appendLog(match, side, `${attacker.name} attacked ${enemy.name} directly for ${atkPower} damage!`, 'damage', {
@@ -874,6 +1270,25 @@ export function attackTarget(
   attacker.hasAttackedThisTurn = true;
   removeUntargetableOnAttack(attacker, world.settings);
   triggerUnitAbilities('on_attack', attacker, side, defender.instanceId, match, world, ruleset, rng);
+  checkHiddenInstants('opponent_attack', side, match, world, ruleset, rng, attacker.instanceId);
+
+  if (attacker.currentHp <= 0) {
+    cleanupDefeatedUnits(match, world, ruleset, rng);
+    checkWinCondition(match, ruleset);
+    return { match };
+  }
+
+  if (blockingEnabled && blockingMode === 'designated') {
+    const designated = eligibleBlockers.find(
+      (u) => u.isDesignatedBlocker && u.currentHp > 0 && u.instanceId !== defender!.instanceId
+    );
+    if (designated) {
+      applyBlockedAttackDamage(match, side, attacker, designated, atkPower, ruleset, world, rng);
+      cleanupDefeatedUnits(match, world, ruleset, rng);
+      checkWinCondition(match, ruleset);
+      return { match };
+    }
+  }
 
   const mult = getElementalMultiplier(attacker.elementId, defender.elementId, ruleset, world);
   const rawDamage = Math.max(1, Math.round(atkPower * mult));
@@ -908,24 +1323,25 @@ export function attackTarget(
     triggerUnitAbilities(
       'on_damaged',
       defender,
-      side === 'player' ? 'opponent' : 'player',
+      defenderSide,
       attacker.instanceId,
       match,
       world,
       ruleset,
       rng
     );
+    checkHiddenInstants('friendly_unit_damaged', defenderSide, match, world, ruleset, rng, attacker.instanceId);
 
-    // Counter-attack in Lane TCG if defender survives
     if (ruleset.boardMode === 'lane_tcg') {
       const counterAtk = getUnitRoleStat(defender, 'attack', world.settings, 0);
       if (counterAtk > 0) {
         const counterDealt = applyDamageToUnit(attacker, Math.floor(counterAtk * 0.5), world.settings, match, false);
         appendLog(
           match,
-          side === 'player' ? 'opponent' : 'player',
+          defenderSide,
           `${defender.name} counter-struck ${attacker.name} for ${counterDealt} damage.`,
-          'damage'
+          'damage',
+          { sourceCardName: defender.name, sourceCardKind: defender.cardKind }
         );
       }
     }
@@ -1074,10 +1490,11 @@ export function endTurn(
 
   const nextPlayer = nextSide === 'player' ? match.player : match.opponent;
 
-  // Refresh units & cooldowns
+  // Refresh units & cooldowns (also clear previous turn's designated blocker stance)
   for (const unit of nextPlayer.board) {
     unit.hasAttackedThisTurn = false;
     unit.hasUsedAbilityThisTurn = false;
+    unit.isDesignatedBlocker = false;
     for (const [abId, cd] of Object.entries(unit.abilityCooldowns)) {
       if (cd > 0) unit.abilityCooldowns[abId] = cd - 1;
     }
@@ -1114,14 +1531,16 @@ export function endTurn(
 
   appendLog(match, 'system', `Turn ${match.turn}: ${nextPlayer.name}'s Turn`, 'turn');
 
-  // Process turn start statuses & turn_start abilities
+  // Process turn start statuses, delayed trap instants, & turn_start abilities
   processTurnStartStatuses(nextPlayer, ruleset, world.settings, match);
+  checkHiddenInstants('turn_delay', nextSide, match, world, ruleset, rng);
   for (const unit of [...nextPlayer.board]) {
     if (unit.currentHp > 0) {
       triggerUnitAbilities('turn_start', unit, nextSide, undefined, match, world, ruleset, rng);
     }
   }
 
+  evaluateAutoSynergies(nextSide, match, world, ruleset, rng);
   cleanupDefeatedUnits(match, world, ruleset, rng);
   checkWinCondition(match, ruleset);
   return match;
@@ -1168,6 +1587,13 @@ export function hasAnyAvailableAction(
 
     if (card.cardKind === 'equipment') {
       if (ruleset.allowEquipmentCards && world.settings.featureToggles.equipment && owner.board.length > 0) {
+        return true;
+      }
+      continue;
+    }
+
+    if (card.cardKind === 'instant') {
+      if (ruleset.allowInstantCards !== false && world.settings.featureToggles.instants !== false) {
         return true;
       }
       continue;

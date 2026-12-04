@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { BookPlus, Plus, Search, Trash2, X } from 'lucide-react';
+import { BookPlus, Copy, Plus, Search, Trash2, X } from 'lucide-react';
 import { AbilityBuilder } from '../../components/cards/AbilityBuilder';
 import { CardRenderer } from '../../components/cards/CardRenderer';
+import { CollapsibleSection } from '../../components/common/CollapsibleSection';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
 import { IconDisplay } from '../../components/media/MediaDisplay';
 import { IconRefPicker, ImageRefPicker } from '../../components/media/MediaPicker';
 import { useGameStore } from '../../store/useGameStore';
 import type { PetDef } from '../../types';
-import { makeId } from '../../utils/id';
+import { deepClone, makeId } from '../../utils/id';
 
 export const PetStudioView: React.FC = () => {
   const { activeWorld, upsertPet, deletePet, addDirectToCollection } = useGameStore();
@@ -50,6 +51,19 @@ export const PetStudioView: React.FC = () => {
     };
     upsertPet(created);
     setEditingId(created.id);
+  };
+
+  const handleDuplicate = (source: PetDef) => {
+    const copy: PetDef = {
+      ...deepClone(source),
+      id: makeId('pet'),
+      name: `${source.name} (Copy)`,
+      createdAt: Date.now(),
+    };
+    upsertPet(copy);
+    setEditingId(copy.id);
+    setToast(`Duplicated "${source.name}"!`);
+    setTimeout(() => setToast(null), 2200);
   };
 
   const patch = (p: Partial<PetDef>) => current && upsertPet({ ...current, ...p });
@@ -139,6 +153,14 @@ export const PetStudioView: React.FC = () => {
                 )}
                 <button
                   type="button"
+                  onClick={() => handleDuplicate(current)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 inline-flex items-center gap-1"
+                  title="Duplicate companion"
+                >
+                  <Copy size={13} /> Duplicate
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     deletePet(current.id);
                     setEditingId(null);
@@ -213,77 +235,87 @@ export const PetStudioView: React.FC = () => {
                   </div>
                 </div>
 
-                <ImageRefPicker
-                  worldId={activeWorld.id}
-                  value={current.image}
-                  onChange={(image) => patch({ image })}
-                  previewName={current.name}
-                  accentColor={settings.rarities.find((r) => r.id === current.rarityId)?.color ?? '#34d399'}
-                />
+                <CollapsibleSection
+                  title="Artwork, Type Icon, Modes & Lore"
+                  subtitle="Customize illustration, header icon, TCG/Ecosystem flags, and flavor text"
+                >
+                  <ImageRefPicker
+                    worldId={activeWorld.id}
+                    value={current.image}
+                    onChange={(image) => patch({ image })}
+                    previewName={current.name}
+                    accentColor={settings.rarities.find((r) => r.id === current.rarityId)?.color ?? '#34d399'}
+                  />
 
-                <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-3">
-                    <label className="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={
-                          current.showTypeIcon ??
-                          settings.cardAppearance?.cardTypeIcons?.pet?.visible ??
-                          true
-                        }
-                        onChange={(e) => patch({ showTypeIcon: e.target.checked })}
+                  <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={
+                            current.showTypeIcon ??
+                            settings.cardAppearance?.cardTypeIcons?.pet?.visible ??
+                            true
+                          }
+                          onChange={(e) => patch({ showTypeIcon: e.target.checked })}
+                        />
+                        Show Card Type Icon
+                      </label>
+                      {current.showTypeIcon !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => patch({ showTypeIcon: undefined, typeIconOverride: undefined })}
+                          className="text-[10px] text-slate-400 hover:text-slate-200 underline"
+                        >
+                          Use World Default
+                        </button>
+                      )}
+                    </div>
+                    {(current.showTypeIcon ?? settings.cardAppearance?.cardTypeIcons?.pet?.visible ?? true) && (
+                      <IconRefPicker
+                        worldId={activeWorld.id}
+                        label=""
+                        value={current.typeIconOverride ?? settings.cardAppearance?.cardTypeIcons?.pet?.icon}
+                        onChange={(typeIconOverride) => patch({ typeIconOverride })}
                       />
-                      Show Card Type Icon
-                    </label>
-                    {current.showTypeIcon !== undefined && (
-                      <button
-                        type="button"
-                        onClick={() => patch({ showTypeIcon: undefined, typeIconOverride: undefined })}
-                        className="text-[10px] text-slate-400 hover:text-slate-200 underline"
-                      >
-                        Use World Default
-                      </button>
                     )}
                   </div>
-                  {(current.showTypeIcon ?? settings.cardAppearance?.cardTypeIcons?.pet?.visible ?? true) && (
-                    <IconRefPicker
-                      worldId={activeWorld.id}
-                      label=""
-                      value={current.typeIconOverride ?? settings.cardAppearance?.cardTypeIcons?.pet?.icon}
-                      onChange={(typeIconOverride) => patch({ typeIconOverride })}
-                    />
-                  )}
-                </div>
 
-                <div className="flex flex-wrap gap-4 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
-                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={current.usableAsTcgCard}
-                      onChange={(e) => patch({ usableAsTcgCard: e.target.checked })}
-                    />
-                    Usable as TCG Card
-                  </label>
-                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={current.usableInEcosystem}
-                      onChange={(e) => patch({ usableInEcosystem: e.target.checked })}
-                    />
-                    Adoptable by Living Characters in Ecosystem
-                  </label>
-                </div>
+                  <div className="flex flex-wrap gap-4 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={current.usableAsTcgCard}
+                        onChange={(e) => patch({ usableAsTcgCard: e.target.checked })}
+                      />
+                      Usable as TCG Card
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={current.usableInEcosystem}
+                        onChange={(e) => patch({ usableInEcosystem: e.target.checked })}
+                      />
+                      Adoptable by Living Characters in Ecosystem
+                    </label>
+                  </div>
 
-                <div>
-                  <label className="text-xs text-slate-400 block mb-1">Lore</label>
-                  <textarea
-                    rows={2}
-                    value={current.lore}
-                    onChange={(e) => patch({ lore: e.target.value })}
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs"
-                  />
-                </div>
+                  <div>
+                    <label className="text-xs text-slate-400 block mb-1">Lore</label>
+                    <textarea
+                      rows={2}
+                      value={current.lore}
+                      onChange={(e) => patch({ lore: e.target.value })}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs"
+                    />
+                  </div>
+                </CollapsibleSection>
 
+                {(t.stats || allResources.length > 0) && (
+                  <CollapsibleSection
+                    title="Stats & TCG Play Costs"
+                    subtitle="Configure Ecosystem stat bonuses, TCG combat stats, and play costs"
+                  >
                 {t.stats && (
                   <div className="grid md:grid-cols-2 gap-4">
                     <div className="p-3 rounded-lg bg-slate-950/60 border border-slate-800 space-y-2">
@@ -361,14 +393,21 @@ export const PetStudioView: React.FC = () => {
                     ))}
                   </div>
                 )}
+                  </CollapsibleSection>
+                )}
 
                 {t.abilities && (
-                  <AbilityBuilder
-                    world={activeWorld}
-                    abilities={current.abilities}
-                    onChange={(abilities) => patch({ abilities })}
-                    context="pet"
-                  />
+                  <CollapsibleSection
+                    title={`Custom Abilities (${current.abilities.length})`}
+                    subtitle="Define battle abilities for this Companion"
+                  >
+                    <AbilityBuilder
+                      world={activeWorld}
+                      abilities={current.abilities}
+                      onChange={(abilities) => patch({ abilities })}
+                      context="pet"
+                    />
+                  </CollapsibleSection>
                 )}
               </div>
 

@@ -3,6 +3,8 @@ import {
   DEFAULT_APP_PRESENTATION,
   DEFAULT_CARD_APPEARANCE,
   DEFAULT_CARD_BACK,
+  DEFAULT_GRADING_CONFIG,
+  DEFAULT_GRADING_TIERS,
 } from './defaultWorld';
 import type { EcosystemState, PlayerCareerStats, PlayerProfile, WorldData } from '../types';
 
@@ -102,7 +104,15 @@ export function normalizeWorldData(raw: WorldData): WorldData {
   const settings = {
     ...defaults,
     ...raw.settings,
-    rarities: Array.isArray(raw.settings?.rarities) ? raw.settings.rarities : defaults.rarities,
+    rarities: (Array.isArray(raw.settings?.rarities) ? raw.settings.rarities : defaults.rarities).map(
+      (r, idx) => ({
+        ...r,
+        gradingCostMultiplier:
+          typeof r.gradingCostMultiplier === 'number'
+            ? r.gradingCostMultiplier
+            : Number((1 + idx * 0.35).toFixed(2)),
+      })
+    ),
     stats: statsSource,
     variations: Array.isArray(raw.settings?.variations) ? raw.settings.variations : defaults.variations,
     elements: Array.isArray(raw.settings?.elements) ? raw.settings.elements : defaults.elements,
@@ -124,6 +134,7 @@ export function normalizeWorldData(raw: WorldData): WorldData {
       ...defaults.featureToggles,
       ...prevToggles,
       sets: prevToggles.sets ?? true,
+      instants: prevToggles.instants ?? true,
       currencies: prevToggles.currencies ?? true,
       sandboxFreeMode: prevToggles.sandboxFreeMode ?? false,
       ecosystemLevels: prevToggles.ecosystemLevels ?? true,
@@ -151,6 +162,14 @@ export function normalizeWorldData(raw: WorldData): WorldData {
         : defaults.currencies,
     championConfig: raw.settings?.championConfig ?? defaults.championConfig,
     marketConfig: raw.settings?.marketConfig ?? defaults.marketConfig,
+    gradingConfig: {
+      ...DEFAULT_GRADING_CONFIG,
+      ...(raw.settings?.gradingConfig ?? {}),
+      tiers:
+        raw.settings?.gradingConfig?.tiers && raw.settings.gradingConfig.tiers.length > 0
+          ? raw.settings.gradingConfig.tiers
+          : DEFAULT_GRADING_TIERS.map((t) => ({ ...t })),
+    },
     presentation: {
       ...DEFAULT_APP_PRESENTATION,
       ...(raw.settings?.presentation ?? {}),
@@ -175,6 +194,10 @@ export function normalizeWorldData(raw: WorldData): WorldData {
           ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.equipment,
           ...(raw.settings?.cardAppearance?.cardTypeIcons?.equipment ?? {}),
         },
+        instant: {
+          ...(DEFAULT_CARD_APPEARANCE.cardTypeIcons.instant ?? { visible: true, icon: { kind: 'lucide', value: 'Zap' } }),
+          ...(raw.settings?.cardAppearance?.cardTypeIcons?.instant ?? {}),
+        },
         boss: {
           ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.boss,
           ...(raw.settings?.cardAppearance?.cardTypeIcons?.boss ?? {}),
@@ -195,6 +218,10 @@ export function normalizeWorldData(raw: WorldData): WorldData {
   const defaultRulesets = (raw.tcg?.rulesets ?? []).map((rule) => ({
     ...rule,
     partyStartingSize: rule.partyStartingSize ?? 3,
+    allowInstantCards: rule.allowInstantCards ?? true,
+    blockingEnabled: rule.blockingEnabled ?? true,
+    blockingMode: rule.blockingMode ?? 'player_only',
+    blockingOverflowToPlayer: rule.blockingOverflowToPlayer ?? true,
     victoryRewards: rule.victoryRewards ?? {
       currencies: [{ currencyId: defaultCurrencyId, amount: 100 }],
       boosterPacks: [],
@@ -273,6 +300,13 @@ export function normalizeWorldData(raw: WorldData): WorldData {
   return {
     ...raw,
     settings,
+    studio: {
+      cards: raw.studio?.cards ?? [],
+      pets: raw.studio?.pets ?? [],
+      equipment: raw.studio?.equipment ?? [],
+      instants: raw.studio?.instants ?? [],
+      synergies: raw.studio?.synergies ?? [],
+    },
     tcg: {
       ...raw.tcg,
       boosterPacks: defaultPackList,

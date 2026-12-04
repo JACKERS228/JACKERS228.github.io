@@ -281,6 +281,14 @@ export function collectEcosystemUnitAbilities(
         }
       }
     }
+    if (world.settings.featureToggles.races && card.raceId) {
+      const race = world.settings.races.find((r) => r.id === card.raceId);
+      if (race?.abilities) {
+        for (const rab of race.abilities) {
+          if (!out.some((a) => a.id === rab.id)) out.push(rab);
+        }
+      }
+    }
     if (world.settings.featureToggles.personalityTraits) {
       for (const trId of card.traitIds) {
         const tr = world.settings.traits.find((x) => x.id === trId);

@@ -9,12 +9,14 @@ import type {
   BattleUnit,
   CardKind,
   CombatLogEntry,
+  InstantTrapTrigger,
   MatchState,
   PlayerBattleState,
   StatBattleRole,
   StatDef,
   StatusBehavior,
   StatusDef,
+  SynergyDef,
   WorldData,
   WorldSettings,
 } from '../types';
@@ -480,7 +482,8 @@ function resolveEffect(
   if (
     effect.type === 'revive_from_graveyard' ||
     effect.type === 'search_deck_discard' ||
-    effect.type === 'search_deck_play'
+    effect.type === 'search_deck_play' ||
+    effect.type === 'play_card_from_hand'
   ) {
     const count = Math.max(1, Math.round(computedAmount || 1));
     const sourceOwner: 'player' | 'opponent' =
@@ -492,18 +495,28 @@ function resolveEffect(
             ? (effect.target === 'friendly_player' || effect.target === 'self' ? ownerSide : enemySide)
             : ownerSide;
     const sourcePlayer = sourceOwner === 'player' ? match.player : match.opponent;
-    const sourceZone: 'graveyard' | 'deck' = effect.type === 'revive_from_graveyard' ? 'graveyard' : 'deck';
+    const sourceZone: 'graveyard' | 'deck' | 'hand' =
+      effect.type === 'revive_from_graveyard'
+        ? 'graveyard'
+        : effect.type === 'play_card_from_hand'
+          ? 'hand'
+          : 'deck';
     const dest = effect.reviveDestination ?? 'board';
     const playSide = effect.forcePlaySide ?? (sourceOwner === ownerSide ? 'caster' : 'owner');
+    const playCardType = effect.playCardType ?? 'any';
 
     let candidates: BattleCardInstance[] = [];
     if (sourceZone === 'graveyard') {
       candidates =
         dest === 'board'
-          ? sourcePlayer.graveyard.filter((c) => c.cardKind !== 'equipment')
+          ? sourcePlayer.graveyard.filter((c) => c.cardKind !== 'equipment' && c.cardKind !== 'instant')
           : [...sourcePlayer.graveyard];
+    } else if (sourceZone === 'hand') {
+      candidates = sourcePlayer.hand.filter(
+        (c) => playCardType === 'any' || c.cardKind === playCardType
+      );
     } else if (effect.type === 'search_deck_play') {
-      candidates = sourcePlayer.deck.filter((c) => c.cardKind !== 'equipment');
+      candidates = sourcePlayer.deck.filter((c) => c.cardKind !== 'equipment' && c.cardKind !== 'instant');
     } else {
       candidates = [...sourcePlayer.deck];
     }
@@ -523,6 +536,12 @@ function resolveEffect(
     // Human-controlled action -> prompt with full-card selection modal
     const isHumanActor = match.mode === 'hotseat' || ownerSide === 'player';
     if (isHumanActor && !match.pendingChoice) {
+      const typeLabel =
+        playCardType === 'any'
+          ? 'card'
+          : playCardType === 'pet'
+            ? 'companion'
+            : playCardType;
       const choice: BattlePendingChoice = {
         id: makeId('choice'),
         side: ownerSide,
@@ -538,11 +557,14 @@ function resolveEffect(
             ? `Choose ${pickCount} card(s) from ${sourcePlayer.name}'s graveyard to revive (${dest}):`
             : effect.type === 'search_deck_discard'
               ? `Choose ${pickCount} card(s) from ${sourcePlayer.name}'s deck to discard:`
-              : `Choose ${pickCount} card(s) from ${sourcePlayer.name}'s deck to play:`,
+              : effect.type === 'play_card_from_hand'
+                ? `Choose ${pickCount} ${typeLabel} card(s) from ${sourcePlayer.name}'s hand to play:`
+                : `Choose ${pickCount} card(s) from ${sourcePlayer.name}'s deck to play:`,
         minSelect: 1,
         maxSelect: pickCount,
         reviveDestination: dest,
         forcePlaySide: playSide,
+        playCardType,
         candidates: deepClone(candidates),
       };
       match.pendingChoice = choice;
@@ -576,6 +598,7 @@ function resolveEffect(
         maxSelect: pickCount,
         reviveDestination: dest,
         forcePlaySide: playSide,
+        playCardType,
         candidates,
       },
       chosenIds,
@@ -925,6 +948,87 @@ export function executeChoiceAction(
       );
       triggerUnitAbilities('on_play', unit, targetSide, undefined, match, world, ruleset, rng);
     }
+    return;
+  }
+
+  if (choice.kind === 'play_card_from_hand') {
+    const targetSide: 'player' | 'opponent' =
+      choice.forcePlaySide === 'caster' ? choice.side : choice.sourceOwner;
+    const targetPlayer = targetSide === 'player' ? match.player : match.opponent;
+    const picked = sourcePlayer.hand.filter((c) => selectedSet.has(c.instanceId));
+    sourcePlayer.hand = sourcePlayer.hand.filter((c) => !selectedSet.has(c.instanceId));
+
+    for (const card of picked) {
+      if (card.cardKind === 'instant') {
+        executeInstantCard(card, targetSide, undefined, match, world, ruleset, rng);
+        triggerCardTypePlayedAbilities('instant', targetSide, match, world, ruleset, rng);
+        continue;
+      }
+      if (card.cardKind === 'equipment') {
+        const host = targetPlayer.board[0];
+        if (!host) {
+          pushToGraveyard(sourcePlayer, card, match.turn);
+          continue;
+        }
+        const hpId = findStatIdByRole(world.settings.stats, 'health') ?? 'stat_hp';
+        for (const [statId, bonus] of Object.entries(card.stats)) {
+          host.stats[statId] = Math.max(0, (host.stats[statId] ?? 0) + bonus);
+          if (statId === hpId && bonus > 0) {
+            host.maxHp += bonus;
+            host.currentHp += bonus;
+          }
+        }
+        host.attachedEquipment.push({
+          instanceId: card.instanceId,
+          equipmentDefId: card.entityId,
+          name: card.name,
+          slotId: card.slotId ?? 'slot_weapon',
+          image: card.image,
+          statBonuses: { ...card.stats },
+          abilities: deepClone(card.abilities),
+        });
+        appendLog(
+          match,
+          choice.side,
+          `${originLabel} played ${card.name} from ${sourcePlayer.name}'s hand onto ${host.name}!`,
+          'equip',
+          meta
+        );
+        triggerCardTypePlayedAbilities('equipment', targetSide, match, world, ruleset, rng);
+        continue;
+      }
+
+      if (targetPlayer.board.length >= ruleset.maxBoardUnits) {
+        pushToGraveyard(sourcePlayer, card, match.turn);
+        continue;
+      }
+      const unit = createUnitFromCardInstance(
+        card,
+        match.turn,
+        world,
+        !targetPlayer.board.some((u) => u.isActiveSlot)
+      );
+      targetPlayer.board.push(unit);
+      if (!match.recentEvents) match.recentEvents = [];
+      match.recentEvents.push({
+        id: makeId('ev'),
+        kind: targetSide === 'opponent' ? 'opponent_play' : 'player_play',
+        side: targetSide,
+        unitId: unit.instanceId,
+        cardName: unit.name,
+        sourceCardName: originLabel,
+        createdAt: Date.now(),
+      });
+      appendLog(
+        match,
+        choice.side,
+        `${originLabel} played ${unit.name} from ${sourcePlayer.name}'s hand onto ${targetPlayer.name}'s board!`,
+        'summon',
+        meta
+      );
+      triggerUnitAbilities('on_play', unit, targetSide, undefined, match, world, ruleset, rng);
+      triggerCardTypePlayedAbilities(card.cardKind, targetSide, match, world, ruleset, rng);
+    }
   }
 }
 
@@ -1033,7 +1137,7 @@ export function activateSpecificAbility(
     return { ok: false, error: `${sourceUnit.name} is prevented from using abilities.` };
   }
   if (sourceUnit.hasUsedAbilityThisTurn) {
-    return { ok: false, error: `${sourceUnit.name} is tapped after using an ability this turn.` };
+    return { ok: false, error: `${sourceUnit.name} is exhausted after using an ability this turn.` };
   }
   const cd = sourceUnit.abilityCooldowns[ability.id] ?? 0;
   if (cd > 0) {
@@ -1081,4 +1185,343 @@ export function activateSpecificAbility(
   }
 
   return { ok: true };
+}
+
+function makeSyntheticCaster(name: string, cardKind: 'character' | 'pet' | 'token' = 'token'): BattleUnit {
+  return {
+    instanceId: makeId('synth'),
+    cardKind,
+    entityId: 'synthetic',
+    variationId: 'var_std',
+    name,
+    rarityId: 'rar_common',
+    traitIds: [],
+    currentHp: 1,
+    maxHp: 1,
+    stats: {},
+    baseStats: {},
+    abilities: [],
+    abilityCooldowns: {},
+    attachedEquipment: [],
+    statuses: [],
+    summonedTurn: 0,
+    hasAttackedThisTurn: false,
+    isActiveSlot: false,
+    evolutionStage: 1,
+  };
+}
+
+/**
+ * Triggers all board units (and their equipped gear) that listen to 'on_card_type_played'.
+ */
+export function triggerCardTypePlayedAbilities(
+  playedKind: CardKind,
+  actorSide: 'player' | 'opponent',
+  match: MatchState,
+  world: WorldData,
+  ruleset: BattleRuleset,
+  rng: () => number = Math.random
+): void {
+  if (!world.settings.featureToggles.abilities) return;
+  const sides: Array<'player' | 'opponent'> =
+    actorSide === 'player' ? ['player', 'opponent'] : ['opponent', 'player'];
+  for (const side of sides) {
+    const owner = side === 'player' ? match.player : match.opponent;
+    for (const unit of [...owner.board]) {
+      if (unit.currentHp <= 0) continue;
+      const entries: Array<{ ab: AbilityDef; meta: SourceAttributionMeta }> = [
+        ...unit.abilities.map((ab) => ({
+          ab,
+          meta: { sourceCardName: unit.name, sourceCardKind: unit.cardKind },
+        })),
+        ...unit.attachedEquipment.flatMap((eq) =>
+          eq.abilities.map((ab) => ({
+            ab,
+            meta: {
+              sourceCardName: eq.name,
+              sourceCardKind: 'equipment' as const,
+              sourceEquipmentName: eq.name,
+              hostCardName: unit.name,
+            },
+          }))
+        ),
+      ];
+      for (const { ab, meta } of entries) {
+        if (ab.trigger !== 'on_card_type_played') continue;
+        if (ab.triggerCardType && ab.triggerCardType !== 'any' && ab.triggerCardType !== playedKind) {
+          continue;
+        }
+        if (!evaluateCondition(ab.condition, unit, owner, match)) continue;
+        const prefix = meta.sourceEquipmentName
+          ? `${meta.sourceEquipmentName} (on ${meta.hostCardName ?? unit.name})`
+          : meta.sourceCardName ?? unit.name;
+        appendLog(
+          match,
+          side,
+          `${prefix} triggered [${ab.name}] (on ${playedKind} played)!`,
+          'ability',
+          meta
+        );
+        recordAbilityVisualFx(ab, unit, side, undefined, match, world);
+        for (const eff of ab.effects) {
+          resolveEffect(eff, unit, side, undefined, match, world, ruleset, rng, 0, meta);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Triggers unit abilities with Trigger = 'on_synergy_trigger' on the given side.
+ */
+export function triggerSynergyAbilitiesForSide(
+  side: 'player' | 'opponent',
+  match: MatchState,
+  world: WorldData,
+  ruleset: BattleRuleset,
+  rng: () => number = Math.random
+): void {
+  if (!world.settings.featureToggles.abilities) return;
+  const owner = side === 'player' ? match.player : match.opponent;
+  for (const unit of [...owner.board]) {
+    if (unit.currentHp <= 0) continue;
+    triggerUnitAbilities('on_synergy_trigger', unit, side, undefined, match, world, ruleset, rng);
+  }
+}
+
+/**
+ * Resolves an Instant card's abilities immediately and moves it to the owner's ordered graveyard.
+ */
+export function executeInstantCard(
+  card: BattleCardInstance,
+  side: 'player' | 'opponent',
+  chosenTargetId: string | undefined,
+  match: MatchState,
+  world: WorldData,
+  ruleset: BattleRuleset,
+  rng: () => number = Math.random,
+  isTrapSpring = false
+): void {
+  const owner = side === 'player' ? match.player : match.opponent;
+  const caster = makeSyntheticCaster(card.name);
+  const meta: SourceAttributionMeta = {
+    sourceCardName: card.name,
+    sourceCardKind: 'instant',
+  };
+
+  appendLog(
+    match,
+    side,
+    isTrapSpring
+      ? `TRAP SPRUNG! ${owner.name}'s hidden Instant [${card.name}] activated!`
+      : `${owner.name} cast Instant [${card.name}]!`,
+    'instant',
+    meta
+  );
+
+  if (!match.recentEvents) match.recentEvents = [];
+  match.recentEvents.push({
+    id: makeId('ev'),
+    kind: 'instant',
+    side,
+    cardName: card.name,
+    sourceCardName: card.name,
+    createdAt: Date.now(),
+  });
+
+  if (world.settings.featureToggles.abilities) {
+    for (const ab of card.abilities) {
+      if (!evaluateCondition(ab.condition, caster, owner, match)) continue;
+      recordAbilityVisualFx(ab, caster, side, chosenTargetId, match, world);
+      for (const eff of ab.effects) {
+        resolveEffect(eff, caster, side, chosenTargetId, match, world, ruleset, rng, 0, meta);
+      }
+    }
+  }
+
+  pushToGraveyard(owner, card, match.turn);
+}
+
+/**
+ * Checks hidden trap Instants and springs any whose condition or turn delay is met.
+ */
+export function checkHiddenInstants(
+  eventKind: InstantTrapTrigger,
+  eventSide: 'player' | 'opponent',
+  match: MatchState,
+  world: WorldData,
+  ruleset: BattleRuleset,
+  rng: () => number = Math.random,
+  chosenTargetId?: string
+): void {
+  if (match.winner) return;
+  const reactingSide: 'player' | 'opponent' =
+    eventKind === 'opponent_attack' || eventKind === 'opponent_play_card'
+      ? eventSide === 'player'
+        ? 'opponent'
+        : 'player'
+      : eventSide;
+  const reactor = reactingSide === 'player' ? match.player : match.opponent;
+  if (!reactor.hiddenInstants || reactor.hiddenInstants.length === 0) return;
+
+  const remaining = [];
+  const toSpring = [];
+
+  for (const trap of reactor.hiddenInstants) {
+    if (eventKind === 'turn_delay') {
+      if (trap.trapTrigger === 'turn_delay') {
+        const nextRemaining = trap.turnsRemaining - 1;
+        if (nextRemaining <= 0) {
+          toSpring.push(trap);
+        } else {
+          remaining.push({ ...trap, turnsRemaining: nextRemaining });
+        }
+      } else {
+        remaining.push(trap);
+      }
+    } else if (trap.trapTrigger === eventKind) {
+      toSpring.push(trap);
+    } else {
+      remaining.push(trap);
+    }
+  }
+
+  reactor.hiddenInstants = remaining;
+  for (const trap of toSpring) {
+    executeInstantCard(trap.card, reactingSide, chosenTargetId, match, world, ruleset, rng, true);
+  }
+}
+
+export function checkSynergySatisfied(synergy: SynergyDef, player: PlayerBattleState): boolean {
+  if (!synergy.requiredCards || synergy.requiredCards.length === 0) return false;
+  const counts = new Map<string, number>();
+  const addKey = (kind: CardKind, entityId: string) => {
+    const k = `${kind}:${entityId}`;
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  };
+
+  if (synergy.matchZone === 'board' || synergy.matchZone === 'board_or_hand') {
+    for (const u of player.board) {
+      if (u.currentHp <= 0) continue;
+      if (u.cardKind === 'character' || u.cardKind === 'pet') {
+        addKey(u.cardKind, u.entityId);
+      }
+      for (const eq of u.attachedEquipment) {
+        addKey('equipment', eq.equipmentDefId);
+      }
+    }
+  }
+  if (synergy.matchZone === 'hand' || synergy.matchZone === 'board_or_hand') {
+    for (const c of player.hand) {
+      addKey(c.cardKind, c.entityId);
+    }
+  }
+
+  return synergy.requiredCards.every((req) => {
+    const key = `${req.cardKind}:${req.entityId}`;
+    return (counts.get(key) ?? 0) >= Math.max(1, req.minCount ?? 1);
+  });
+}
+
+export function getReadyActivatedSynergies(
+  match: MatchState,
+  side: 'player' | 'opponent',
+  world: WorldData
+): SynergyDef[] {
+  const player = side === 'player' ? match.player : match.opponent;
+  const triggered = new Set(match.triggeredSynergyIds ?? []);
+  return (world.studio.synergies ?? []).filter((syn) => {
+    if (syn.triggerMode !== 'activated') return false;
+    const key = `${side}:${syn.id}`;
+    if (syn.triggerOncePerMatch !== false && triggered.has(key)) return false;
+    return checkSynergySatisfied(syn, player);
+  });
+}
+
+export function executeSynergyDef(
+  synergy: SynergyDef,
+  side: 'player' | 'opponent',
+  match: MatchState,
+  world: WorldData,
+  ruleset: BattleRuleset,
+  rng: () => number = Math.random
+): void {
+  const player = side === 'player' ? match.player : match.opponent;
+  const key = `${side}:${synergy.id}`;
+  if (!match.triggeredSynergyIds) match.triggeredSynergyIds = [];
+  if (!match.triggeredSynergyIds.includes(key)) {
+    match.triggeredSynergyIds.push(key);
+  }
+
+  if (!match.recentSynergyFx) match.recentSynergyFx = [];
+  match.recentSynergyFx.push({
+    id: makeId('synfx'),
+    synergyId: synergy.id,
+    synergyName: synergy.name,
+    side,
+    color: synergy.visualEffect?.color || synergy.color || '#f59e0b',
+    secondaryColor: synergy.visualEffect?.secondaryColor || '#38bdf8',
+    label: synergy.visualEffect?.label || (synergy.autoWin ? 'SYNERGY VICTORY!' : 'SYNERGY TRIGGERED!'),
+    autoWin: synergy.autoWin,
+    createdAt: Date.now(),
+  });
+
+  if (!match.recentEvents) match.recentEvents = [];
+  match.recentEvents.push({
+    id: makeId('ev'),
+    kind: 'synergy',
+    side,
+    cardName: synergy.name,
+    sourceCardName: synergy.name,
+    createdAt: Date.now(),
+  });
+
+  const meta: SourceAttributionMeta = {
+    sourceCardName: synergy.name,
+  };
+  appendLog(
+    match,
+    side,
+    `SYNERGY ACTIVATED! ${player.name} triggered [${synergy.name}]!`,
+    'synergy',
+    meta
+  );
+
+  if (synergy.autoWin) {
+    match.winner = side;
+    match.winReason = `${player.name} completed the [${synergy.name}] Synergy!`;
+  }
+
+  const caster = makeSyntheticCaster(synergy.name);
+  for (const ab of synergy.abilities) {
+    if (!evaluateCondition(ab.condition, caster, player, match)) continue;
+    recordAbilityVisualFx(ab, caster, side, undefined, match, world);
+    for (const eff of ab.effects) {
+      resolveEffect(eff, caster, side, undefined, match, world, ruleset, rng, 0, meta);
+    }
+  }
+
+  triggerSynergyAbilitiesForSide(side, match, world, ruleset, rng);
+}
+
+export function evaluateAutoSynergies(
+  side: 'player' | 'opponent',
+  match: MatchState,
+  world: WorldData,
+  ruleset: BattleRuleset,
+  rng: () => number = Math.random
+): void {
+  if (match.winner) return;
+  const player = side === 'player' ? match.player : match.opponent;
+  const triggered = new Set(match.triggeredSynergyIds ?? []);
+  for (const syn of world.studio.synergies ?? []) {
+    if (syn.triggerMode !== 'automatic') continue;
+    const key = `${side}:${syn.id}`;
+    if (syn.triggerOncePerMatch !== false && triggered.has(key)) continue;
+    if (checkSynergySatisfied(syn, player)) {
+      executeSynergyDef(syn, side, match, world, ruleset, rng);
+      triggered.add(key);
+      if (match.winner) break;
+    }
+  }
 }

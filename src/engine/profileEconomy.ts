@@ -2,6 +2,7 @@ import { createBlankWorld } from '../data/defaultWorld';
 import { createDefaultCareerStats, normalizeCareerStats } from '../data/normalizeWorld';
 import type {
   BattleVictoryRewards,
+  CardGradeRecord,
   CardKind,
   ImageRef,
   PlayerCareerStats,
@@ -356,7 +357,9 @@ export function applyGrantRewardsToProfile(
           ? world.studio.cards.find((c) => c.id === cr.entityId)
           : cr.cardKind === 'pet'
             ? world.studio.pets.find((pt) => pt.id === cr.entityId)
-            : world.studio.equipment.find((eq) => eq.id === cr.entityId);
+            : cr.cardKind === 'instant'
+              ? (world.studio.instants ?? []).find((ins) => ins.id === cr.entityId)
+              : world.studio.equipment.find((eq) => eq.id === cr.entityId);
       nextCol = addEntryToCollectionList(
         nextCol,
         cr.cardKind,
@@ -404,17 +407,19 @@ export function addEntryToCollectionList(
   qty: number,
   source: 'pack' | 'direct',
   promoStatBoosts?: Record<string, number>,
-  promoLabel?: string
+  promoLabel?: string,
+  grade?: CardGradeRecord
 ): PlayerProfile['collection'] {
   const now = Date.now();
   const hasPromo = Boolean(
     promoStatBoosts && Object.values(promoStatBoosts).some((v) => v !== 0)
   );
   const promoSuffix = hasPromo ? `:promo_${Object.entries(promoStatBoosts!).map(([k, v]) => `${k}${v}`).join('_')}` : '';
+  const gradeSuffix = grade ? `:grade_${grade.certNumber}` : '';
   const baseKey = setId
     ? `${cardKind}:${entityId}:${variationId}:${setId}`
     : `${cardKind}:${entityId}:${variationId}`;
-  const key = `${baseKey}${promoSuffix}`;
+  const key = `${baseKey}${promoSuffix}${gradeSuffix}`;
   const idx = collection.findIndex((e) => e.id === key);
   const next = [...collection];
   if (idx >= 0) {
@@ -435,6 +440,7 @@ export function addEntryToCollectionList(
       setId,
       promoStatBoosts: hasPromo ? { ...promoStatBoosts } : undefined,
       promoLabel,
+      grade: grade ? { ...grade } : undefined,
       quantity: qty,
       obtainedFromPacks: source === 'pack' ? qty : 0,
       obtainedDirect: source === 'direct' ? qty : 0,
@@ -517,7 +523,9 @@ export function applyOpenBoxSet(
         ? world.studio.cards.find((c) => c.id === entityId)
         : cardKind === 'pet'
           ? world.studio.pets.find((p) => p.id === entityId)
-          : world.studio.equipment.find((e) => e.id === entityId);
+          : cardKind === 'instant'
+            ? (world.studio.instants ?? []).find((ins) => ins.id === entityId)
+            : world.studio.equipment.find((e) => e.id === entityId);
 
     nextCollection = addEntryToCollectionList(
       nextCollection,

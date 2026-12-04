@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Package, Plus, Trash2, X } from 'lucide-react';
+import { Copy, Package, Plus, Trash2, X } from 'lucide-react';
+import { CollapsibleSection } from '../../components/common/CollapsibleSection';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
 import { ArtworkDisplay } from '../../components/media/MediaDisplay';
@@ -9,7 +10,7 @@ import { Wrap3DEditor } from '../../components/media/Wrap3DEditor';
 import { buildPackPool, calculatePackOdds } from '../../engine/packEngine';
 import { useGameStore } from '../../store/useGameStore';
 import type { BoosterPackDef, PackSlotRule } from '../../types';
-import { makeId } from '../../utils/id';
+import { deepClone, makeId } from '../../utils/id';
 
 export const PackDesignerView: React.FC = () => {
   const { activeWorld, upsertBoosterPack, deleteBoosterPack } = useGameStore();
@@ -34,6 +35,7 @@ export const PackDesignerView: React.FC = () => {
       explicitCardIds: [],
       includeStandalonePets: true,
       includeStandaloneEquipment: true,
+      includeStandaloneInstants: true,
       rarityWeights: weights,
       slotRules: [],
       rollVariations: true,
@@ -43,6 +45,23 @@ export const PackDesignerView: React.FC = () => {
     };
     upsertBoosterPack(created);
     setEditingId(created.id);
+  };
+
+  const handleDuplicatePack = (source: BoosterPackDef) => {
+    const copy: BoosterPackDef = {
+      ...deepClone(source),
+      id: makeId('pack'),
+      name: `${source.name} (Copy)`,
+      createdAt: Date.now(),
+    };
+    upsertBoosterPack(copy);
+    setEditingId(copy.id);
+  };
+
+  const getPackSetYear = (pack: BoosterPackDef): number | undefined => {
+    const setId = pack.assignedSetId || (pack.poolMode === 'set' ? pack.poolSetId : undefined);
+    if (!setId) return undefined;
+    return settings.sets.find((s) => s.id === setId)?.year;
   };
 
   const patch = (p: Partial<BoosterPackDef>) => current && upsertBoosterPack({ ...current, ...p });
@@ -75,6 +94,7 @@ export const PackDesignerView: React.FC = () => {
       <div className="flex flex-wrap gap-6">
         {tcg.boosterPacks.map((pack) => {
           const pCount = buildPackPool(pack, studio).length;
+          const packYear = getPackSetYear(pack);
           if (settings.featureToggles.objects3D) {
             return (
               <Box3DObject
@@ -90,9 +110,16 @@ export const PackDesignerView: React.FC = () => {
                     <span className="px-2 py-0.5 rounded-full bg-black/70 border border-white/15 text-slate-200">
                       {pCount} in pool
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-slate-950" style={{ backgroundColor: pack.accentColor }}>
-                      {pack.cardsPerPack} CARDS
-                    </span>
+                    <div className="flex items-center gap-1">
+                      {packYear && (
+                        <span className="px-1.5 py-0.5 rounded bg-black/80 border border-amber-400/50 text-amber-200 font-black">
+                          {packYear}
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-full text-slate-950" style={{ backgroundColor: pack.accentColor }}>
+                        {pack.cardsPerPack} CARDS
+                      </span>
+                    </div>
                   </div>
                 }
                 bottomOverlay={<div className="text-[10px] text-amber-300 font-semibold">Click to Customize</div>}
@@ -122,9 +149,16 @@ export const PackDesignerView: React.FC = () => {
                 <span className="px-2 py-0.5 rounded-full bg-black/70 border border-white/15 text-slate-200">
                   {pCount} in pool
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-slate-950" style={{ backgroundColor: pack.accentColor }}>
-                  {pack.cardsPerPack} CARDS
-                </span>
+                <div className="flex items-center gap-1">
+                  {packYear && (
+                    <span className="px-1.5 py-0.5 rounded bg-black/80 border border-amber-400/50 text-amber-200 font-black">
+                      {packYear}
+                    </span>
+                  )}
+                  <span className="px-2 py-0.5 rounded-full text-slate-950" style={{ backgroundColor: pack.accentColor }}>
+                    {pack.cardsPerPack} CARDS
+                  </span>
+                </div>
               </div>
               <div className="relative z-10 p-3.5 bg-gradient-to-t from-black/95 via-black/70 to-transparent mt-auto space-y-1">
                 <div className="flex flex-wrap gap-1">
@@ -183,6 +217,14 @@ export const PackDesignerView: React.FC = () => {
                 <p className="text-xs text-slate-400">Eligible pool size: {pool.length} unique card(s)</p>
               </div>
               <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDuplicatePack(current)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 inline-flex items-center gap-1"
+                  title="Duplicate Booster Pack"
+                >
+                  <Copy size={13} /> Duplicate
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -405,6 +447,17 @@ export const PackDesignerView: React.FC = () => {
                     Include Equipment
                   </label>
                 )}
+
+                {settings.featureToggles.instants !== false && (
+                  <label className="flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={current.includeStandaloneInstants !== false}
+                      onChange={(e) => patch({ includeStandaloneInstants: e.target.checked })}
+                    />
+                    Include Instants
+                  </label>
+                )}
               </div>
 
               {current.poolMode === 'set' && (
@@ -446,6 +499,9 @@ export const PackDesignerView: React.FC = () => {
                     ...(current.includeStandaloneEquipment
                       ? studio.equipment.filter((e) => e.usableAsTcgCard).map((e) => ({ id: e.id, label: `[Gear] ${e.name}` }))
                       : []),
+                    ...(current.includeStandaloneInstants !== false
+                      ? (studio.instants ?? []).map((ins) => ({ id: ins.id, label: `[Instant] ${ins.name}` }))
+                      : []),
                   ].map((item) => {
                     const checked = current.explicitCardIds.includes(item.id);
                     return (
@@ -469,10 +525,12 @@ export const PackDesignerView: React.FC = () => {
               )}
             </div>
 
-            {/* Rarity Weights */}
+            {/* Rarity Weights (collapsible) */}
             {settings.featureToggles.rarities && (
-              <div className="rounded-lg bg-slate-950/60 border border-slate-800 p-3.5 space-y-2.5">
-                <div className="text-xs font-semibold text-amber-300">Custom Rarity Weights &amp; Live Odds</div>
+              <CollapsibleSection
+                title="Custom Rarity Weights & Live Odds"
+                subtitle="Tune pull rates per rarity tier for this booster pack"
+              >
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {odds.map((o) => (
                     <div key={o.rarityId} className="p-2 rounded bg-slate-900 border border-slate-800 flex items-center justify-between gap-2">
@@ -498,13 +556,14 @@ export const PackDesignerView: React.FC = () => {
                     </div>
                   ))}
                 </div>
-              </div>
+              </CollapsibleSection>
             )}
 
-            {/* Slot Rules */}
-            <div className="rounded-lg bg-slate-950/60 border border-slate-800 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-purple-300">Slot Rules</span>
+            {/* Slot Rules (collapsible) */}
+            <CollapsibleSection
+              title={`Slot Rules (${current.slotRules.length})`}
+              subtitle="Guarantee specific rarities or card types in dedicated pack slots"
+              headerRight={
                 <button
                   type="button"
                   onClick={() => {
@@ -516,6 +575,7 @@ export const PackDesignerView: React.FC = () => {
                       allowCharacters: true,
                       allowPets: true,
                       allowEquipment: true,
+                      allowInstants: true,
                     };
                     patch({ slotRules: [...current.slotRules, rule] });
                   }}
@@ -523,7 +583,8 @@ export const PackDesignerView: React.FC = () => {
                 >
                   <Plus size={12} /> Add Slot Rule
                 </button>
-              </div>
+              }
+            >
               {current.slotRules.map((rule, idx) => (
                 <div key={rule.id} className="p-2.5 rounded bg-slate-900 border border-slate-800 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -593,10 +654,13 @@ export const PackDesignerView: React.FC = () => {
                   </div>
                 </div>
               ))}
-            </div>
+            </CollapsibleSection>
 
             {settings.featureToggles.variations && (
-              <div className="rounded-lg bg-slate-950/60 border border-slate-800 p-3 space-y-2">
+              <CollapsibleSection
+                title="Collectible Variations Odds"
+                subtitle="Override Foil, Alt Art, and Gilded pull chances for this pack"
+              >
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
@@ -628,7 +692,7 @@ export const PackDesignerView: React.FC = () => {
                     ))}
                   </div>
                 )}
-              </div>
+              </CollapsibleSection>
             )}
           </div>
         </div>

@@ -2,10 +2,36 @@ import type {
   AppPresentationConfig,
   CardAppearanceConfig,
   CardBackConfig,
+  GradingConfig,
+  GradingTierDef,
   WorldData,
   WorldSettings,
 } from '../types';
 import { makeId } from '../utils/id';
+
+export const DEFAULT_GRADING_TIERS: GradingTierDef[] = [
+  { id: 'grade_1', gradeNumber: 1, label: 'Poor', shortLabel: 'PR', weight: 3, valueMultiplier: 0.85, color: '#64748b' },
+  { id: 'grade_2', gradeNumber: 2, label: 'Good', shortLabel: 'GOOD', weight: 5, valueMultiplier: 1.0, color: '#78716c' },
+  { id: 'grade_3', gradeNumber: 3, label: 'Very Good', shortLabel: 'VG', weight: 7, valueMultiplier: 1.15, color: '#a16207' },
+  { id: 'grade_4', gradeNumber: 4, label: 'VG-EX', shortLabel: 'VG-EX', weight: 9, valueMultiplier: 1.3, color: '#ca8a04' },
+  { id: 'grade_5', gradeNumber: 5, label: 'Excellent', shortLabel: 'EX', weight: 12, valueMultiplier: 1.5, color: '#eab308' },
+  { id: 'grade_6', gradeNumber: 6, label: 'EX-MT', shortLabel: 'EX-MT', weight: 16, valueMultiplier: 1.75, color: '#84cc16' },
+  { id: 'grade_7', gradeNumber: 7, label: 'Near Mint', shortLabel: 'NM', weight: 20, valueMultiplier: 2.1, color: '#22c55e' },
+  { id: 'grade_8', gradeNumber: 8, label: 'NM-MT', shortLabel: 'NM-MT', weight: 16, valueMultiplier: 2.6, color: '#38bdf8' },
+  { id: 'grade_9', gradeNumber: 9, label: 'Mint', shortLabel: 'MINT', weight: 9, valueMultiplier: 3.5, color: '#a855f7' },
+  { id: 'grade_10', gradeNumber: 10, label: 'Gem Mint', shortLabel: 'GEM MT', weight: 3, valueMultiplier: 5.5, color: '#f59e0b' },
+];
+
+export const DEFAULT_GRADING_CONFIG: GradingConfig = {
+  enabled: true,
+  baseFee: 40,
+  marketValueFeePct: 15,
+  currencyId: 'cur_gold',
+  deteriorationEnabled: true,
+  deteriorationIntervalHours: 48,
+  maxDeteriorationSteps: 4,
+  tiers: DEFAULT_GRADING_TIERS,
+};
 
 export const DEFAULT_CARD_BACK: CardBackConfig = {
   backgroundColor: '#0f172a',
@@ -23,6 +49,7 @@ export const DEFAULT_CARD_APPEARANCE: CardAppearanceConfig = {
     character: { visible: true, icon: { kind: 'lucide', value: 'Swords' } },
     pet: { visible: true, icon: { kind: 'lucide', value: 'PawPrint' } },
     equipment: { visible: true, icon: { kind: 'lucide', value: 'Shield' } },
+    instant: { visible: true, icon: { kind: 'lucide', value: 'Zap' } },
     boss: { visible: true, icon: { kind: 'lucide', value: 'Skull' } },
   },
 };
@@ -58,6 +85,7 @@ export function createDefaultSettings(): WorldSettings {
       statuses: true,
       pets: true,
       equipment: true,
+      instants: true,
       sets: true,
       currencies: true,
       sandboxFreeMode: false,
@@ -72,11 +100,11 @@ export function createDefaultSettings(): WorldSettings {
       objects3D: false,
     },
     rarities: [
-      { id: 'rar_common', name: 'Common', color: '#94a3b8', foilStyle: 'none', defaultWeight: 55, statMultiplier: 1.0, icon: { kind: 'lucide', value: 'Circle' }, order: 1 },
-      { id: 'rar_uncommon', name: 'Uncommon', color: '#34d399', foilStyle: 'none', defaultWeight: 26, statMultiplier: 1.1, icon: { kind: 'lucide', value: 'Gem' }, order: 2 },
-      { id: 'rar_rare', name: 'Rare', color: '#38bdf8', foilStyle: 'shimmer', defaultWeight: 12, statMultiplier: 1.25, icon: { kind: 'lucide', value: 'Star' }, order: 3 },
-      { id: 'rar_epic', name: 'Epic', color: '#a855f7', foilStyle: 'holo', defaultWeight: 5, statMultiplier: 1.4, icon: { kind: 'lucide', value: 'Sparkles' }, order: 4 },
-      { id: 'rar_mythic', name: 'Mythic', color: '#f59e0b', foilStyle: 'prismatic', defaultWeight: 2, statMultiplier: 1.65, icon: { kind: 'lucide', value: 'Crown' }, order: 5 },
+      { id: 'rar_common', name: 'Common', color: '#94a3b8', foilStyle: 'none', defaultWeight: 55, statMultiplier: 1.0, gradingCostMultiplier: 1.0, icon: { kind: 'lucide', value: 'Circle' }, order: 1 },
+      { id: 'rar_uncommon', name: 'Uncommon', color: '#34d399', foilStyle: 'none', defaultWeight: 26, statMultiplier: 1.1, gradingCostMultiplier: 1.25, icon: { kind: 'lucide', value: 'Gem' }, order: 2 },
+      { id: 'rar_rare', name: 'Rare', color: '#38bdf8', foilStyle: 'shimmer', defaultWeight: 12, statMultiplier: 1.25, gradingCostMultiplier: 1.6, icon: { kind: 'lucide', value: 'Star' }, order: 3 },
+      { id: 'rar_epic', name: 'Epic', color: '#a855f7', foilStyle: 'holo', defaultWeight: 5, statMultiplier: 1.4, gradingCostMultiplier: 2.1, icon: { kind: 'lucide', value: 'Sparkles' }, order: 4 },
+      { id: 'rar_mythic', name: 'Mythic', color: '#f59e0b', foilStyle: 'prismatic', defaultWeight: 2, statMultiplier: 1.65, gradingCostMultiplier: 3.0, icon: { kind: 'lucide', value: 'Crown' }, order: 5 },
     ],
     stats: [
       { id: 'stat_hp', name: 'Health', shortLabel: 'HP', color: '#22c55e', min: 1, max: 9999, defaultValue: 20, battleRole: 'health', icon: { kind: 'lucide', value: 'Heart' } },
@@ -251,6 +279,7 @@ export function createDefaultSettings(): WorldSettings {
         color: '#f59e0b',
         icon: { kind: 'lucide', value: 'Sparkles' },
         releaseOrder: 1,
+        year: 2026,
       },
       {
         id: 'set_relics',
@@ -260,6 +289,7 @@ export function createDefaultSettings(): WorldSettings {
         color: '#38bdf8',
         icon: { kind: 'lucide', value: 'Gem' },
         releaseOrder: 2,
+        year: 2026,
       },
     ],
     levelingConfig: {
@@ -302,6 +332,10 @@ export function createDefaultSettings(): WorldSettings {
       refreshCooldownSeconds: 30,
       advanceCooldownSeconds: 15,
     },
+    gradingConfig: {
+      ...DEFAULT_GRADING_CONFIG,
+      tiers: DEFAULT_GRADING_TIERS.map((t) => ({ ...t })),
+    },
     presentation: { ...DEFAULT_APP_PRESENTATION },
     cardAppearance: {
       ...DEFAULT_CARD_APPEARANCE,
@@ -310,6 +344,7 @@ export function createDefaultSettings(): WorldSettings {
         character: { ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.character },
         pet: { ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.pet },
         equipment: { ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.equipment },
+        instant: { ...(DEFAULT_CARD_APPEARANCE.cardTypeIcons.instant ?? { visible: true, icon: { kind: 'lucide', value: 'Zap' } }) },
         boss: { ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.boss },
       },
     },
@@ -341,6 +376,10 @@ export function createBlankSettings(): WorldSettings {
     currencies: base.currencies,
     championConfig: { ...base.championConfig },
     marketConfig: { ...(base.marketConfig ?? { cooldownEnabled: true, refreshCooldownSeconds: 30, advanceCooldownSeconds: 15 }) },
+    gradingConfig: {
+      ...DEFAULT_GRADING_CONFIG,
+      tiers: DEFAULT_GRADING_TIERS.map((t) => ({ ...t })),
+    },
     presentation: { ...DEFAULT_APP_PRESENTATION },
     cardAppearance: {
       ...DEFAULT_CARD_APPEARANCE,
@@ -349,6 +388,7 @@ export function createBlankSettings(): WorldSettings {
         character: { ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.character },
         pet: { ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.pet },
         equipment: { ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.equipment },
+        instant: { ...(DEFAULT_CARD_APPEARANCE.cardTypeIcons.instant ?? { visible: true, icon: { kind: 'lucide', value: 'Zap' } }) },
         boss: { ...DEFAULT_CARD_APPEARANCE.cardTypeIcons.boss },
       },
     },
@@ -412,6 +452,8 @@ export function createBlankWorld(name = 'New Custom Universe'): WorldData {
       cards: [],
       pets: [],
       equipment: [],
+      instants: [],
+      synergies: [],
     },
     tcg: {
       boosterPacks: [],

@@ -25,6 +25,7 @@ import {
   UserPlus,
   Users,
   Wand2,
+  Zap,
   type LucideIcon,
 } from 'lucide-react';
 import { DEFAULT_APP_PRESENTATION } from '../../data/defaultWorld';
@@ -154,6 +155,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       { id: 'cards', label: 'Cards', icon: Layers },
       { id: 'pets', label: 'Companions', icon: PawPrint, hidden: !t.pets },
       { id: 'equipment', label: 'Equipment', icon: Shield, hidden: !t.equipment },
+      { id: 'instants', label: 'Instants', icon: Zap, hidden: t.instants === false },
+      { id: 'synergies', label: 'Synergies', icon: Sparkles },
       { id: 'box_sets', label: 'Box Sets', icon: Box },
     ],
     tcg: [

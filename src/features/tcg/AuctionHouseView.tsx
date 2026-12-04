@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { CardRenderer } from '../../components/cards/CardRenderer';
+import { GradedCardSlab } from '../../components/cards/GradedCardSlab';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
 import { ArtworkDisplay } from '../../components/media/MediaDisplay';
@@ -201,13 +202,16 @@ export const AuctionHouseView: React.FC = () => {
         ? studio.cards.find((c) => c.id === l.entityId)
         : l.cardKind === 'pet'
           ? studio.pets.find((p) => p.id === l.entityId)
-          : studio.equipment.find((e) => e.id === l.entityId);
+          : l.cardKind === 'instant'
+            ? (studio.instants ?? []).find((i) => i.id === l.entityId)
+            : studio.equipment.find((e) => e.id === l.entityId);
     const varDef = settings.variations.find((v) => v.id === l.variationId);
+    const gradeTag = l.grade ? ` • ★ ${l.grade.shortLabel} ${l.grade.gradeNumber}` : '';
     return {
       title: entity?.name ?? 'Card',
-      sub: `${varDef?.name ?? 'Standard'}${l.promoLabel ? ` • ${l.promoLabel}` : ''}${l.quantity > 1 ? ` • Qty ×${l.quantity}` : ''}`,
+      sub: `${varDef?.name ?? 'Standard'}${l.promoLabel ? ` • ${l.promoLabel}` : ''}${gradeTag}${l.quantity > 1 ? ` • Qty ×${l.quantity}` : ''}`,
       entity,
-      accent: varDef?.color ?? '#38bdf8',
+      accent: l.grade?.color ?? varDef?.color ?? '#38bdf8',
     };
   };
 
@@ -238,7 +242,8 @@ export const AuctionHouseView: React.FC = () => {
           selectedSellCard.entityId,
           selectedSellCard.variationId,
           activeWorld,
-          selectedSellCard.promoStatBoosts
+          selectedSellCard.promoStatBoosts,
+          selectedSellCard.grade
         ) * clampedSellQty
       );
     }
@@ -265,6 +270,7 @@ export const AuctionHouseView: React.FC = () => {
         setId: selectedSellCard.setId,
         promoStatBoosts: selectedSellCard.promoStatBoosts,
         promoLabel: selectedSellCard.promoLabel,
+        grade: selectedSellCard.grade,
         quantity: qty,
       };
     } else if (sellType === 'booster_pack' && selectedSellPackId) {
@@ -322,6 +328,7 @@ export const AuctionHouseView: React.FC = () => {
         setId: selectedSellCard.setId,
         promoStatBoosts: selectedSellCard.promoStatBoosts,
         promoLabel: selectedSellCard.promoLabel,
+        grade: selectedSellCard.grade,
         quantity: clampedSellQty,
         listingMode: sellMode,
         currencyId: currencyIdDefault,
@@ -374,6 +381,7 @@ export const AuctionHouseView: React.FC = () => {
     ...studio.cards.map((c) => ({ key: `character:${c.id}`, cardKind: 'character' as const, entityId: c.id, label: `Character: ${c.name}` })),
     ...studio.pets.filter((p) => p.usableAsTcgCard).map((p) => ({ key: `pet:${p.id}`, cardKind: 'pet' as const, entityId: p.id, label: `Companion: ${p.name}` })),
     ...studio.equipment.filter((e) => e.usableAsTcgCard).map((e) => ({ key: `equipment:${e.id}`, cardKind: 'equipment' as const, entityId: e.id, label: `Equip: ${e.name}` })),
+    ...(studio.instants ?? []).map((i) => ({ key: `instant:${i.id}`, cardKind: 'instant' as const, entityId: i.id, label: `Instant: ${i.name}` })),
   ];
   const selectedSeekCard = studioSeekCards.find((x) => x.key === seekCardKey) ?? studioSeekCards[0];
   const selectedSeekVar = seekVariationId || settings.variations[0]?.id || 'var_std';
@@ -395,6 +403,7 @@ export const AuctionHouseView: React.FC = () => {
         setId: selectedOfferCard.setId,
         promoStatBoosts: selectedOfferCard.promoStatBoosts,
         promoLabel: selectedOfferCard.promoLabel,
+        grade: selectedOfferCard.grade,
         quantity: Math.min(qty, selectedOfferCard.quantity),
       };
     } else if (offerPickKind === 'booster_pack' && selectedOfferPackId) {
@@ -646,17 +655,31 @@ export const AuctionHouseView: React.FC = () => {
                     </div>
                   ) : listing.itemType === 'card' && disp.entity ? (
                     <div className="relative">
-                      <CardRenderer
-                        world={activeWorld}
-                        kind={listing.cardKind!}
-                        entity={disp.entity}
-                        variationId={listing.variationId}
-                        setIdOverride={listing.setId}
-                        promoStatBoosts={listing.promoStatBoosts}
-                        promoLabel={listing.promoLabel}
-                        quantityBadge={listing.quantity > 1 ? listing.quantity : undefined}
-                        size="sm"
-                      />
+                      {listing.grade ? (
+                        <GradedCardSlab
+                          world={activeWorld}
+                          kind={listing.cardKind!}
+                          entity={disp.entity}
+                          grade={listing.grade}
+                          variationId={listing.variationId}
+                          setIdOverride={listing.setId}
+                          promoStatBoosts={listing.promoStatBoosts}
+                          promoLabel={listing.promoLabel}
+                          size="sm"
+                        />
+                      ) : (
+                        <CardRenderer
+                          world={activeWorld}
+                          kind={listing.cardKind!}
+                          entity={disp.entity}
+                          variationId={listing.variationId}
+                          setIdOverride={listing.setId}
+                          promoStatBoosts={listing.promoStatBoosts}
+                          promoLabel={listing.promoLabel}
+                          quantityBadge={listing.quantity > 1 ? listing.quantity : undefined}
+                          size="sm"
+                        />
+                      )}
                     </div>
                   ) : (
                     <div

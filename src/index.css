@@ -703,8 +703,35 @@
 }
 
 .card-tapped {
-  transform: rotate(9deg) scale(0.97);
-  filter: saturate(0.72) brightness(0.84);
-  transition: transform 0.25s ease, filter 0.25s ease;
+  filter: grayscale(0.88) brightness(0.74);
+  opacity: 0.82;
+  transition: filter 0.22s ease, opacity 0.22s ease;
+}
+
+@keyframes synergyBurstIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+    filter: brightness(1.6);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1.05);
+    filter: brightness(1.15);
+  }
+  80% {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.08);
+    filter: brightness(1.2);
+  }
+}
+
+.synergy-burst-overlay {
+  animation: synergyBurstIn 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 

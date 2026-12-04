@@ -193,7 +193,14 @@ export const PackOpenerView: React.FC = () => {
   const resolveEntity = (pull: PackPullItem) => {
     if (pull.cardKind === 'character') return studio.cards.find((c) => c.id === pull.entityId);
     if (pull.cardKind === 'pet') return studio.pets.find((p) => p.id === pull.entityId);
+    if (pull.cardKind === 'instant') return (studio.instants ?? []).find((i) => i.id === pull.entityId);
     return studio.equipment.find((e) => e.id === pull.entityId);
+  };
+
+  const getPackSetYear = (p?: typeof pack): number | undefined => {
+    if (!p) return undefined;
+    const setId = p.assignedSetId || (p.poolMode === 'set' ? p.poolSetId : undefined);
+    return setId ? settings.sets.find((s) => s.id === setId)?.year : undefined;
   };
 
   const isAnimating = stage === 'tearing' || stage === 'sliding_cards';
@@ -295,7 +302,9 @@ export const PackOpenerView: React.FC = () => {
                     ? studio.cards.find((c) => c.id === promo.entityId)
                     : promo.cardKind === 'pet'
                       ? studio.pets.find((p) => p.id === promo.entityId)
-                      : studio.equipment.find((eq) => eq.id === promo.entityId)
+                      : promo.cardKind === 'instant'
+                        ? (studio.instants ?? []).find((i) => i.id === promo.entityId)
+                        : studio.equipment.find((eq) => eq.id === promo.entityId)
                   : undefined;
                 const promoPreview =
                   promo && promoEntity ? (
@@ -711,12 +720,19 @@ export const PackOpenerView: React.FC = () => {
                       <span className="px-2 py-0.5 rounded-full bg-black/75 border border-white/15 text-slate-200">
                         {buildPackPool(pack, studio).length} in pool
                       </span>
-                      <span
-                        className="px-2 py-0.5 rounded-full font-black text-slate-950"
-                        style={{ backgroundColor: pack.accentColor }}
-                      >
-                        {pack.cardsPerPack} CARDS
-                      </span>
+                      <div className="flex items-center gap-1">
+                        {getPackSetYear(pack) && (
+                          <span className="px-1.5 py-0.5 rounded bg-black/80 border border-amber-400/50 text-amber-200 font-black">
+                            {getPackSetYear(pack)}
+                          </span>
+                        )}
+                        <span
+                          className="px-2 py-0.5 rounded-full font-black text-slate-950"
+                          style={{ backgroundColor: pack.accentColor }}
+                        >
+                          {pack.cardsPerPack} CARDS
+                        </span>
+                      </div>
                     </div>
                   }
                   bottomOverlay={
@@ -777,6 +793,14 @@ export const PackOpenerView: React.FC = () => {
                     accentColor={pack.accentColor}
                     fallbackIcon={{ kind: 'lucide', value: 'PackageOpen' }}
                   />
+                  {getPackSetYear(pack) && (
+                    <div
+                      data-pack-year="true"
+                      className="absolute top-2 right-2 z-20 px-1.5 py-0.5 rounded bg-black/80 border border-amber-400/50 text-amber-200 text-[10px] font-black shadow"
+                    >
+                      {getPackSetYear(pack)}
+                    </div>
+                  )}
                   <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-black/95 via-black/75 to-transparent">
                     <div
                       className="inline-block px-2 py-0.5 rounded-full text-[9px] font-black text-slate-950 mb-1"

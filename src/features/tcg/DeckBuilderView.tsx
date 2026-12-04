@@ -51,6 +51,7 @@ export const DeckBuilderView: React.FC = () => {
   const resolveEntity = (kind: CardKind, entityId: string) => {
     if (kind === 'character') return studio.cards.find((c) => c.id === entityId);
     if (kind === 'pet') return studio.pets.find((p) => p.id === entityId);
+    if (kind === 'instant') return (studio.instants ?? []).find((i) => i.id === entityId);
     return studio.equipment.find((e) => e.id === entityId);
   };
 

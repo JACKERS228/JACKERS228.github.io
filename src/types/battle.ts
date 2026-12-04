@@ -1,9 +1,10 @@
 import type { IconRef, ImageRef } from './media';
-import type { AbilityDef, AbilityVisualEffect, Battler2DConfig } from './entities';
+import type { AbilityDef, AbilityVisualEffect, Battler2DConfig, InstantMode, InstantTrapTrigger } from './entities';
 import type { CardKind } from './tcg';
 import type { IconDisplayMode } from './world';
 
 export type BoardMode = 'lane_tcg' | 'active_bench' | 'party_rpg';
+export type BlockingMode = 'player_only' | 'no_cards_only' | 'designated';
 export type WinCondition =
   | 'player_hp_zero'
   | 'ko_count'
@@ -73,6 +74,13 @@ export interface BattleRuleset {
   allowEvolutionInBattle: boolean;
   allowPetCards: boolean;
   allowEquipmentCards: boolean;
+  allowInstantCards?: boolean;
+  /** Toggleable blocking mechanic across all TCG ruleset types */
+  blockingEnabled?: boolean;
+  /** 'player_only' (default), 'no_cards_only', or 'designated' */
+  blockingMode?: BlockingMode;
+  /** Whether excess damage beyond a blocker's HP overflows to the defending player (default true) */
+  blockingOverflowToPlayer?: boolean;
   victoryRewards?: BattleVictoryRewards;
 }
 
@@ -116,6 +124,9 @@ export interface BattleCardInstance {
   evolvesFromId?: string;
   evolutionStage?: number;
   slotId?: string;
+  instantMode?: InstantMode;
+  trapDelayTurns?: number;
+  trapTrigger?: InstantTrapTrigger;
   discardOrder?: number;
   discardedTurn?: number;
 }
@@ -148,8 +159,18 @@ export interface BattleUnit {
   hasAttackedThisTurn: boolean;
   hasUsedAbilityThisTurn?: boolean;
   isActiveSlot: boolean;
+  isDesignatedBlocker?: boolean;
   evolutionStage: number;
   selfDestroyed?: boolean;
+}
+
+export interface HiddenInstantRuntime {
+  instanceId: string;
+  card: BattleCardInstance;
+  setTurn: number;
+  turnsRemaining: number;
+  trapTrigger: InstantTrapTrigger;
+  ownerSide: 'player' | 'opponent';
 }
 
 export interface PlayerBattleState {
@@ -164,6 +185,7 @@ export interface PlayerBattleState {
   hand: BattleCardInstance[];
   board: BattleUnit[];
   graveyard: BattleCardInstance[];
+  hiddenInstants?: HiddenInstantRuntime[];
 }
 
 export interface CombatLogEntry {
@@ -188,12 +210,15 @@ export interface CombatLogEntry {
     | 'ability'
     | 'equip'
     | 'evolve'
-    | 'discard';
+    | 'discard'
+    | 'instant'
+    | 'synergy'
+    | 'block';
 }
 
 export interface BattleActionAnimEvent {
   id: string;
-  kind: 'opponent_play' | 'player_play' | 'discard' | 'attack' | 'equip' | 'evolve' | 'revive';
+  kind: 'opponent_play' | 'player_play' | 'discard' | 'attack' | 'equip' | 'evolve' | 'revive' | 'instant' | 'synergy' | 'block';
   side: 'player' | 'opponent';
   unitId?: string;
   targetUnitId?: string;
@@ -207,8 +232,8 @@ export interface BattleActionAnimEvent {
 export interface BattlePendingChoice {
   id: string;
   side: 'player' | 'opponent';
-  kind: 'revive_from_graveyard' | 'search_deck_discard' | 'search_deck_play';
-  sourceZone: 'graveyard' | 'deck';
+  kind: 'revive_from_graveyard' | 'search_deck_discard' | 'search_deck_play' | 'play_card_from_hand';
+  sourceZone: 'graveyard' | 'deck' | 'hand';
   sourceOwner: 'player' | 'opponent';
   sourceCardName: string;
   sourceEquipmentName?: string;
@@ -219,7 +244,31 @@ export interface BattlePendingChoice {
   maxSelect: number;
   reviveDestination?: 'board' | 'hand';
   forcePlaySide?: 'caster' | 'owner';
+  playCardType?: CardKind | 'any';
   candidates: BattleCardInstance[];
+}
+
+export interface BattlePendingBlock {
+  id: string;
+  attackerSide: 'player' | 'opponent';
+  defenderSide: 'player' | 'opponent';
+  attackerUnitId: string;
+  attackerName: string;
+  attackDamage: number;
+  target: string | 'player';
+  eligibleBlockerIds: string[];
+}
+
+export interface BattleSynergyFxEvent {
+  id: string;
+  synergyId: string;
+  synergyName: string;
+  side: 'player' | 'opponent';
+  color: string;
+  secondaryColor?: string;
+  label?: string;
+  autoWin?: boolean;
+  createdAt: number;
 }
 
 export interface BattleVisualFxEvent {
@@ -246,5 +295,8 @@ export interface MatchState {
   log: CombatLogEntry[];
   recentFx?: BattleVisualFxEvent[];
   recentEvents?: BattleActionAnimEvent[];
+  recentSynergyFx?: BattleSynergyFxEvent[];
+  triggeredSynergyIds?: string[];
   pendingChoice?: BattlePendingChoice | null;
+  pendingBlock?: BattlePendingBlock | null;
 }

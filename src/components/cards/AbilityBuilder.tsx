@@ -9,6 +9,7 @@ import type {
   AbilityTarget,
   AbilityTrigger,
   AbilityVisualEffectKind,
+  CardKind,
   EffectType,
   WorldData,
 } from '../../types';
@@ -19,12 +20,12 @@ interface AbilityBuilderProps {
   world: WorldData;
   abilities: AbilityDef[];
   onChange: (next: AbilityDef[]) => void;
-  context?: 'character' | 'pet' | 'equipment' | 'boss';
+  context?: 'character' | 'pet' | 'equipment' | 'instant' | 'synergy' | 'boss';
   allowTokenAbilities?: boolean;
 }
 
 const TRIGGERS: Array<{ value: AbilityTrigger; label: string }> = [
-  { value: 'on_play', label: 'On Play (Summon)' },
+  { value: 'on_play', label: 'On Play (Summon / Cast)' },
   { value: 'activated', label: 'Activated (Manual / Cost)' },
   { value: 'on_attack', label: 'On Attack' },
   { value: 'on_damaged', label: 'On Damaged' },
@@ -33,11 +34,13 @@ const TRIGGERS: Array<{ value: AbilityTrigger; label: string }> = [
   { value: 'turn_end', label: 'Turn End' },
   { value: 'on_evolve', label: 'On Evolve' },
   { value: 'on_equip', label: 'On Equip (Equipment)' },
+  { value: 'on_synergy_trigger', label: 'On Synergy Trigger' },
+  { value: 'on_card_type_played', label: 'On Card Type Played' },
   { value: 'passive', label: 'Passive Aura' },
 ];
 
 const TRIGGER_SUMMARY_LABELS: Record<AbilityTrigger, string> = {
-  on_play: 'On Summon',
+  on_play: 'On Play',
   activated: 'Activated',
   on_attack: 'On Attack',
   on_damaged: 'On Damaged',
@@ -46,8 +49,18 @@ const TRIGGER_SUMMARY_LABELS: Record<AbilityTrigger, string> = {
   turn_end: 'Turn End',
   on_evolve: 'On Evolve',
   on_equip: 'On Equip',
+  on_synergy_trigger: 'On Synergy',
+  on_card_type_played: 'On Card Played',
   passive: 'Passive',
 };
+
+const CARD_KIND_FILTER_OPTIONS: Array<{ value: CardKind | 'any'; label: string }> = [
+  { value: 'any', label: 'Any Card Type' },
+  { value: 'character', label: 'Character' },
+  { value: 'pet', label: 'Companion' },
+  { value: 'equipment', label: 'Equipment' },
+  { value: 'instant', label: 'Instant' },
+];
 
 const TARGETS: Array<{ value: AbilityTarget; label: string }> = [
   { value: 'self', label: 'Self (This Card / Unit)' },
@@ -77,6 +90,7 @@ const EFFECT_TYPES: Array<{ value: EffectType; label: string }> = [
   { value: 'revive_from_graveyard', label: 'Revive Card from Graveyard' },
   { value: 'search_deck_discard', label: 'Select Card from Deck to Discard' },
   { value: 'search_deck_play', label: 'Select Card from Deck to Force-Play' },
+  { value: 'play_card_from_hand', label: 'Play Card Type from Hand' },
 ];
 
 const CONDITIONS: Array<{ value: AbilityConditionKind; label: string }> = [
@@ -92,7 +106,11 @@ const CONDITIONS: Array<{ value: AbilityConditionKind; label: string }> = [
 ];
 
 function summarizeAbility(ab: AbilityDef, world: WorldData): string {
-  const trig = TRIGGER_SUMMARY_LABELS[ab.trigger] ?? ab.trigger;
+  const baseTrig = TRIGGER_SUMMARY_LABELS[ab.trigger] ?? ab.trigger;
+  const trig =
+    ab.trigger === 'on_card_type_played' && ab.triggerCardType && ab.triggerCardType !== 'any'
+      ? `On ${CARD_KIND_FILTER_OPTIONS.find((o) => o.value === ab.triggerCardType)?.label ?? ab.triggerCardType} Played`
+      : baseTrig;
   const allResources = world.tcg.rulesets.flatMap((r) => r.resources);
   const parts = ab.effects.map((eff) => {
     const tgt = TARGETS.find((t) => t.value === eff.target)?.label ?? eff.target;
@@ -162,6 +180,12 @@ function summarizeAbility(ab: AbilityDef, world: WorldData): string {
               : "owner's board";
         return `Select ${Math.max(1, eff.amount || 1)} card(s) from ${who} deck and play onto ${sideLbl}`;
       }
+      case 'play_card_from_hand': {
+        const who = eff.deckSource === 'opponent' ? "opponent's" : 'your';
+        const kindLbl =
+          CARD_KIND_FILTER_OPTIONS.find((o) => o.value === (eff.playCardType ?? 'any'))?.label ?? 'card';
+        return `Play ${Math.max(1, eff.amount || 1)} ${kindLbl} from ${who} hand`;
+      }
       default:
         return eff.type;
     }
@@ -182,7 +206,12 @@ export const AbilityBuilder: React.FC<AbilityBuilderProps> = ({
   );
 
   const addAbility = () => {
-    const defaultTrigger: AbilityTrigger = context === 'equipment' ? 'on_equip' : 'on_play';
+    const defaultTrigger: AbilityTrigger =
+      context === 'equipment'
+        ? 'on_equip'
+        : context === 'synergy'
+          ? 'on_synergy_trigger'
+          : 'on_play';
     const next: AbilityDef = {
       id: makeId('ab'),
       name: 'New Ability',
@@ -262,6 +291,20 @@ export const AbilityBuilder: React.FC<AbilityBuilderProps> = ({
                 <option key={t.value} value={t.value}>{t.label}</option>
               ))}
             </select>
+            {ab.trigger === 'on_card_type_played' && (
+              <select
+                value={ab.triggerCardType ?? 'any'}
+                onChange={(e) =>
+                  updateAbility(abIdx, { triggerCardType: e.target.value as CardKind | 'any' })
+                }
+                className="px-2 py-1 rounded bg-slate-950 border border-amber-500/40 text-xs text-amber-200"
+                title="Trigger Card Type Filter"
+              >
+                {CARD_KIND_FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => onChange(abilities.filter((_, i) => i !== abIdx))}
@@ -355,7 +398,8 @@ export const AbilityBuilder: React.FC<AbilityBuilderProps> = ({
 
                 {eff.type !== 'revive_from_graveyard' &&
                   eff.type !== 'search_deck_discard' &&
-                  eff.type !== 'search_deck_play' && (
+                  eff.type !== 'search_deck_play' &&
+                  eff.type !== 'play_card_from_hand' && (
                     <select
                       value={eff.target}
                       onChange={(e) => updateEffect(abIdx, effIdx, { target: e.target.value as AbilityTarget })}
@@ -371,7 +415,8 @@ export const AbilityBuilder: React.FC<AbilityBuilderProps> = ({
 
                 {(eff.type === 'revive_from_graveyard' ||
                   eff.type === 'search_deck_discard' ||
-                  eff.type === 'search_deck_play') && (
+                  eff.type === 'search_deck_play' ||
+                  eff.type === 'play_card_from_hand') && (
                   <>
                     <select
                       value={
@@ -386,12 +431,35 @@ export const AbilityBuilder: React.FC<AbilityBuilderProps> = ({
                       className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
                     >
                       <option value="self">
-                        {eff.type === 'revive_from_graveyard' ? 'Your Graveyard' : 'Your Deck'}
+                        {eff.type === 'revive_from_graveyard'
+                          ? 'Your Graveyard'
+                          : eff.type === 'play_card_from_hand'
+                            ? 'Your Hand'
+                            : 'Your Deck'}
                       </option>
                       <option value="opponent">
-                        {eff.type === 'revive_from_graveyard' ? "Opponent's Graveyard" : "Opponent's Deck"}
+                        {eff.type === 'revive_from_graveyard'
+                          ? "Opponent's Graveyard"
+                          : eff.type === 'play_card_from_hand'
+                            ? "Opponent's Hand"
+                            : "Opponent's Deck"}
                       </option>
                     </select>
+                    {eff.type === 'play_card_from_hand' && (
+                      <select
+                        value={eff.playCardType ?? 'any'}
+                        onChange={(e) =>
+                          updateEffect(abIdx, effIdx, {
+                            playCardType: e.target.value as CardKind | 'any',
+                          })
+                        }
+                        className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                      >
+                        {CARD_KIND_FILTER_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    )}
                     {eff.type === 'revive_from_graveyard' && (
                       <select
                         value={eff.reviveDestination ?? 'board'}
@@ -406,9 +474,9 @@ export const AbilityBuilder: React.FC<AbilityBuilderProps> = ({
                         <option value="hand">To Hand</option>
                       </select>
                     )}
-                    {eff.type === 'search_deck_play' && (
+                    {(eff.type === 'search_deck_play' || eff.type === 'play_card_from_hand') && (
                       <select
-                        value={eff.forcePlaySide ?? 'owner'}
+                        value={eff.forcePlaySide ?? (eff.type === 'play_card_from_hand' ? 'caster' : 'owner')}
                         onChange={(e) =>
                           updateEffect(abIdx, effIdx, {
                             forcePlaySide: e.target.value as 'caster' | 'owner',
@@ -416,8 +484,8 @@ export const AbilityBuilder: React.FC<AbilityBuilderProps> = ({
                         }
                         className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
                       >
-                        <option value="owner">Play on Owner&apos;s Board</option>
-                        <option value="caster">Play on Your Board</option>
+                        <option value="caster">Play for Caster</option>
+                        <option value="owner">Play for Card Owner</option>
                       </select>
                     )}
                   </>

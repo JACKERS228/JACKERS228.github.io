@@ -1,9 +1,11 @@
 import type {
   BoosterPackDef,
   BoxSetDef,
+  CardGradeRecord,
   CardKind,
   CharacterCard,
   EquipmentDef,
+  InstantDef,
   MarketAssetSpec,
   MarketListing,
   MarketNpcPersonality,
@@ -13,6 +15,7 @@ import type {
   WorldData,
 } from '../types';
 import { makeId } from '../utils/id';
+import { getGradingConfig, rollCardGrade } from './gradingEngine';
 
 const NPC_SELLERS: Array<{
   name: string;
@@ -79,15 +82,18 @@ export function estimateCardValue(
   entityId: string,
   variationId: string,
   world: WorldData,
-  promoStatBoosts?: Record<string, number>
+  promoStatBoosts?: Record<string, number>,
+  grade?: CardGradeRecord
 ): number {
   const { studio, settings } = world;
-  const entity: CharacterCard | PetDef | EquipmentDef | undefined =
+  const entity: CharacterCard | PetDef | EquipmentDef | InstantDef | undefined =
     cardKind === 'character'
       ? studio.cards.find((c) => c.id === entityId)
       : cardKind === 'pet'
         ? studio.pets.find((p) => p.id === entityId)
-        : studio.equipment.find((e) => e.id === entityId);
+        : cardKind === 'instant'
+          ? (studio.instants ?? []).find((ins) => ins.id === entityId)
+          : studio.equipment.find((e) => e.id === entityId);
 
   if (!entity) return 25;
 
@@ -101,17 +107,24 @@ export function estimateCardValue(
       ? (entity as CharacterCard).stats
       : cardKind === 'pet'
         ? (entity as PetDef).tcgStats
-        : (entity as EquipmentDef).statBonuses;
+        : cardKind === 'instant'
+          ? {}
+          : (entity as EquipmentDef).statBonuses;
 
   const statTotal = Object.values(statsMap).reduce((s, v) => s + Math.max(0, v), 0);
   const abilityCount = entity.abilities.length;
   const evoStage = cardKind === 'character' ? (entity as CharacterCard).evolutionStage ?? 1 : 1;
+  const instantBonus =
+    cardKind === 'instant'
+      ? ((entity as InstantDef).instantMode === 'trap' ? 18 : 14) + abilityCount * 8
+      : 0;
 
   let base =
     20 * Math.pow(1.45, Math.max(0, rarityTier - 1)) * rarityMult +
     statTotal * 0.9 +
     abilityCount * 14 +
-    (evoStage - 1) * 22;
+    (evoStage - 1) * 22 +
+    instantBonus;
 
   const variation = settings.variations.find((v) => v.id === variationId);
   if (variation && variation.id !== settings.variations[0]?.id) {
@@ -127,6 +140,10 @@ export function estimateCardValue(
   if (promoStatBoosts) {
     const boostSum = Object.values(promoStatBoosts).reduce((s, v) => s + Math.max(0, v), 0);
     base += boostSum * 6 + 35;
+  }
+
+  if (grade && grade.valueMultiplier > 0) {
+    base *= grade.valueMultiplier;
   }
 
   return Math.max(15, Math.round(base));
@@ -177,6 +194,7 @@ export function formatCardEntryDisplayName(
     variationId?: string;
     setId?: string;
     promoLabel?: string;
+    grade?: CardGradeRecord;
   },
   world: WorldData
 ): string {
@@ -186,14 +204,17 @@ export function formatCardEntryDisplayName(
       ? studio.cards.find((c) => c.id === entry.entityId)
       : entry.cardKind === 'pet'
         ? studio.pets.find((p) => p.id === entry.entityId)
-        : studio.equipment.find((e) => e.id === entry.entityId);
+        : entry.cardKind === 'instant'
+          ? (studio.instants ?? []).find((ins) => ins.id === entry.entityId)
+          : studio.equipment.find((e) => e.id === entry.entityId);
   const baseName = entity?.name ?? entry.entityId;
   const varDef = settings.variations.find((v) => v.id === entry.variationId) ?? settings.variations[0];
   const varName = varDef?.name ?? 'Standard';
   const setDef = entry.setId ? settings.sets.find((s) => s.id === entry.setId) : undefined;
-  const setSuffix = setDef ? ` (${setDef.code})` : '';
+  const setSuffix = setDef ? ` (${setDef.code}${setDef.year ? ` ${setDef.year}` : ''})` : '';
   const promoSuffix = entry.promoLabel ? ` • ${entry.promoLabel}` : '';
-  return `${baseName} [${varName}]${setSuffix}${promoSuffix}`;
+  const gradeSuffix = entry.grade ? ` ★ ${entry.grade.shortLabel} ${entry.grade.gradeNumber}` : '';
+  return `${baseName} [${varName}]${setSuffix}${promoSuffix}${gradeSuffix}`;
 }
 
 export function formatAssetSpecLabel(spec: MarketAssetSpec, world: WorldData): string {
@@ -214,6 +235,7 @@ export function formatAssetSpecLabel(spec: MarketAssetSpec, world: WorldData): s
         variationId: spec.variationId,
         setId: spec.setId,
         promoLabel: spec.promoLabel,
+        grade: spec.grade,
       },
       world
     )}`;
@@ -233,7 +255,7 @@ export function estimateAssetValue(spec: MarketAssetSpec, world: WorldData): num
   }
   if (spec.cardKind && spec.entityId) {
     const varId = spec.variationId ?? world.settings.variations[0]?.id ?? 'var_std';
-    return estimateCardValue(spec.cardKind, spec.entityId, varId, world, spec.promoStatBoosts) * qty;
+    return estimateCardValue(spec.cardKind, spec.entityId, varId, world, spec.promoStatBoosts, spec.grade) * qty;
   }
   return 25 * qty;
 }
@@ -260,6 +282,13 @@ export function generateNpcMarketListings(
     ...studio.equipment
       .filter((e) => e.usableAsTcgCard)
       .map((e) => ({ cardKind: 'equipment' as const, entityId: e.id, setId: e.setId })),
+    ...(settings.featureToggles.instants !== false
+      ? (studio.instants ?? []).map((ins) => ({
+          cardKind: 'instant' as const,
+          entityId: ins.id,
+          setId: ins.setId,
+        }))
+      : []),
   ];
 
   for (let i = 0; i < count; i++) {
@@ -387,7 +416,19 @@ export function generateNpcMarketListings(
           ? settings.variations[Math.floor(rng() * settings.variations.length)]
           : settings.variations[0];
       const varId = varPick?.id ?? 'var_std';
-      const est = estimateCardValue(pick.cardKind, pick.entityId, varId, world);
+      // NPC graded cards are intentionally rare (~8% chance) to reflect grading costs & avoid flooding the market
+      const gradingEnabled = getGradingConfig(world).enabled;
+      const isRareGraded = gradingEnabled && rng() < 0.08;
+      const npcGrade = isRareGraded
+        ? rollCardGrade(
+            { cardKind: pick.cardKind, entityId: pick.entityId, setId: pick.setId, firstObtainedAt: now },
+            world,
+            rng,
+            now,
+            { ignoreDeterioration: true }
+          ).grade
+        : undefined;
+      const est = estimateCardValue(pick.cardKind, pick.entityId, varId, world, undefined, npcGrade);
       const asking = Math.max(10, Math.round(est * sellerTpl.priceBias * (0.88 + rng() * 0.24)));
 
       listings.push({
@@ -401,6 +442,7 @@ export function generateNpcMarketListings(
         entityId: pick.entityId,
         variationId: varId,
         setId: pick.setId,
+        grade: npcGrade,
         quantity: 1,
         listingMode,
         currencyId,
@@ -666,6 +708,13 @@ function buildRandomNpcAsset(world: WorldData, rng: () => number): MarketAssetSp
     ...studio.equipment
       .filter((e) => e.usableAsTcgCard)
       .map((e) => ({ cardKind: 'equipment' as const, entityId: e.id, setId: e.setId })),
+    ...(settings.featureToggles.instants !== false
+      ? (studio.instants ?? []).map((ins) => ({
+          cardKind: 'instant' as const,
+          entityId: ins.id,
+          setId: ins.setId,
+        }))
+      : []),
   ];
 
   const roll = rng();
