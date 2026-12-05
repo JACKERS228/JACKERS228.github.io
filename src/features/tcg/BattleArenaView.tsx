@@ -25,7 +25,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CardBackRenderer } from '../../components/cards/CardBackRenderer';
-import { CardRenderer } from '../../components/cards/CardRenderer';
+import { CARD_BASE_DIMENSIONS, CardRenderer, clampCardScale } from '../../components/cards/CardRenderer';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
 import { TaxonomyBadge } from '../../components/common/TaxonomyBadge';
@@ -313,6 +313,8 @@ export const BattleArenaView: React.FC = () => {
 
   if (!activeWorld || !p1Profile || !p2Profile) return null;
   const { tcg, studio, settings } = activeWorld;
+  const cardScale = clampCardScale(settings.cardAppearance?.cardScale);
+  const scaledBoardCardWidth = Math.round(CARD_BASE_DIMENSIONS.sm.widthPx * cardScale);
   const ruleset = tcg.rulesets.find((r) => r.id === (match?.rulesetId ?? rulesetId)) ?? tcg.rulesets[0];
 
   const notify = (msg: string) => {
@@ -1101,6 +1103,8 @@ export const BattleArenaView: React.FC = () => {
                         size="sm"
                         disable3D
                         useExactStats
+                        showTitleCard={false}
+                        ignoreGlobalScale
                       />
                     </div>
                   </div>
@@ -1400,7 +1404,8 @@ export const BattleArenaView: React.FC = () => {
         key={unit.instanceId}
         data-tapped={tapState.tapped ? 'true' : undefined}
         {...unitDropProps}
-        className={`w-44 flex flex-col items-center gap-1.5 relative transition ${animClasses} ${dropRingClass} ${
+        style={{ width: `${scaledBoardCardWidth}px` }}
+        className={`flex flex-col items-center gap-1.5 relative transition ${animClasses} ${dropRingClass} ${
           readyToAttack && isPlayerControllable ? 'ring-1 ring-emerald-400/60 rounded-xl' : ''
         }`}
       >

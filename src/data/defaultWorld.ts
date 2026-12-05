@@ -43,6 +43,7 @@ export const DEFAULT_CARD_BACK: CardBackConfig = {
 
 export const DEFAULT_CARD_APPEARANCE: CardAppearanceConfig = {
   statBottomStyle: 'rounded_box',
+  cardScale: 1,
   universalCardBackOverride: false,
   universalCardBack: { ...DEFAULT_CARD_BACK },
   cardTypeIcons: {

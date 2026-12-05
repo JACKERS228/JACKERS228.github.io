@@ -141,6 +141,8 @@ export interface CardBackConfig {
 
 export interface CardAppearanceConfig {
   statBottomStyle: StatDisplayStyle;
+  /** Global multiplier (0.7 to 1.4, default 1.0) controlling card display size across the app */
+  cardScale?: number;
   universalCardBackOverride: boolean;
   universalCardBack: CardBackConfig;
   cardTypeIcons: {

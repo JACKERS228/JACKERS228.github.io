@@ -21,6 +21,7 @@ import { TaxonomyBadge } from '../common/TaxonomyBadge';
 import { ArtworkDisplay, IconDisplay } from '../media/MediaDisplay';
 import { Card3DWrapper } from './Card3DWrapper';
 import { CardBackRenderer } from './CardBackRenderer';
+import { CardTitleCard } from './CardTitleCard';
 
 type CardSize = 'sm' | 'md' | 'lg' | 'fill';
 
@@ -37,9 +38,34 @@ interface CardRendererProps {
   selected?: boolean;
   disable3D?: boolean;
   useExactStats?: boolean;
+  showTitleCard?: boolean;
+  /** Bypass global Settings cardScale multiplier (used for miniature 3D box thumbnails & compact inlays) */
+  ignoreGlobalScale?: boolean;
   onClick?: () => void;
   className?: string;
 }
+
+export const CARD_BASE_DIMENSIONS: Record<
+  CardSize,
+  { widthPx: number; minHeightPx: number; artHeightPx: number; fontPx: number }
+> = {
+  sm: { widthPx: 176, minHeightPx: 250, artHeightPx: 96, fontPx: 11 },
+  md: { widthPx: 224, minHeightPx: 320, artHeightPx: 128, fontPx: 12 },
+  lg: { widthPx: 288, minHeightPx: 410, artHeightPx: 176, fontPx: 14 },
+  fill: { widthPx: 176, minHeightPx: 270, artHeightPx: 112, fontPx: 11 },
+};
+
+export function clampCardScale(raw?: number): number {
+  if (typeof raw !== 'number' || Number.isNaN(raw)) return 1;
+  return Math.min(1.4, Math.max(0.7, Math.round(raw * 100) / 100));
+}
+
+const WRAPPER_WIDTH_CLASSES: Record<CardSize, string> = {
+  sm: 'w-44',
+  md: 'w-56',
+  lg: 'w-72',
+  fill: 'w-full h-full',
+};
 
 const SIZE_CLASSES: Record<CardSize, string> = {
   sm: 'w-44 min-h-[250px] text-[11px]',
@@ -91,6 +117,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
   selected = false,
   disable3D = false,
   useExactStats = false,
+  showTitleCard = true,
+  ignoreGlobalScale = false,
   onClick,
   className = '',
 }) => {
@@ -290,6 +318,12 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
   const combinedAbilities = [...ownAbilities, ...classAbilities, ...raceAbilities];
 
   const appearance = settings.cardAppearance ?? DEFAULT_CARD_APPEARANCE;
+  const cardScale = ignoreGlobalScale ? 1 : clampCardScale(appearance.cardScale);
+  const baseDim = CARD_BASE_DIMENSIONS[size];
+  const scaledWidthPx = Math.round(baseDim.widthPx * cardScale);
+  const scaledMinHeightPx = Math.round(baseDim.minHeightPx * cardScale);
+  const scaledArtHeightPx = Math.round(baseDim.artHeightPx * cardScale);
+  const scaledFontPx = Number((baseDim.fontPx * cardScale).toFixed(2));
   const fallbackTypeCfg =
     DEFAULT_CARD_APPEARANCE.cardTypeIcons[kind] ?? { visible: true, icon: { kind: 'lucide' as const, value: DEFAULT_KIND_LUCIDE[kind] } };
   const worldTypeCfg = appearance.cardTypeIcons?.[kind] ?? fallbackTypeCfg;
@@ -427,16 +461,17 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
     );
   };
 
-  return (
+  const cardElement = (
     <Card3DWrapper
       enabled={Boolean(t.card3DTilt) && !disable3D}
       backFace={<CardBackRenderer world={world} setId={effectiveSetId} size="fill" />}
-      className={size === 'fill' ? 'w-full h-full' : ''}
+      className={size === 'fill' ? 'w-full h-full flex-1 min-h-0' : ''}
     >
       <div
         onClick={onClick}
         role={onClick ? 'button' : undefined}
         tabIndex={onClick ? 0 : undefined}
+        data-card-scale={String(cardScale)}
         onKeyDown={(e) => {
           if (onClick && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault();
@@ -451,6 +486,9 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
           selected ? 'ring-2 ring-amber-400 shadow-amber-500/25' : ''
         } ${className}`}
         style={{
+          width: size !== 'fill' && cardScale !== 1 ? `${scaledWidthPx}px` : undefined,
+          minHeight: cardScale !== 1 ? `${scaledMinHeightPx}px` : undefined,
+          fontSize: cardScale !== 1 ? `${scaledFontPx}px` : undefined,
           border: `2px solid ${accentColor}`,
           boxShadow: selected
             ? `0 0 24px ${accentColor}55`
@@ -676,6 +714,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 ? `${ART_HEIGHT_CLASSES[size]} border border-transparent bg-transparent`
                 : `border border-white/10 bg-slate-950 ${ART_HEIGHT_CLASSES[size]}`
             }`}
+            style={cardScale !== 1 ? { height: `${scaledArtHeightPx}px` } : undefined}
           >
         {!isFullArt && (
           <ArtworkDisplay
@@ -1011,5 +1050,28 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
       )}
       </div>
     </Card3DWrapper>
+  );
+
+  if (!showTitleCard) {
+    return cardElement;
+  }
+
+  return (
+    <div
+      className={`overflow-visible flex flex-col items-stretch gap-1.5 ${
+        size === 'fill' ? 'w-full h-full' : `inline-flex ${WRAPPER_WIDTH_CLASSES[size]}`
+      }`}
+      style={size !== 'fill' && cardScale !== 1 ? { width: `${scaledWidthPx}px` } : undefined}
+    >
+      {cardElement}
+      <CardTitleCard
+        name={entity.name}
+        color={accentColor}
+        rarityName={rarityLabel || undefined}
+        size={size}
+        scale={cardScale}
+        className="w-full"
+      />
+    </div>
   );
 };

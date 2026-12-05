@@ -177,6 +177,11 @@ export function normalizeWorldData(raw: WorldData): WorldData {
     cardAppearance: {
       ...DEFAULT_CARD_APPEARANCE,
       ...(raw.settings?.cardAppearance ?? {}),
+      cardScale:
+        typeof raw.settings?.cardAppearance?.cardScale === 'number' &&
+        !Number.isNaN(raw.settings.cardAppearance.cardScale)
+          ? Math.min(1.4, Math.max(0.7, Math.round(raw.settings.cardAppearance.cardScale * 100) / 100))
+          : 1,
       universalCardBack: {
         ...DEFAULT_CARD_BACK,
         ...(raw.settings?.cardAppearance?.universalCardBack ?? {}),

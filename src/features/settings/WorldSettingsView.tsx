@@ -2,6 +2,9 @@ import React, { useRef, useState } from 'react';
 import { Award, ChevronDown, ChevronRight, Clock, Crown, Download, Package, Palette, Plus, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
 import { AbilityBuilder } from '../../components/cards/AbilityBuilder';
 import { CardBackRenderer } from '../../components/cards/CardBackRenderer';
+import { CARD_BASE_DIMENSIONS, CardRenderer, clampCardScale } from '../../components/cards/CardRenderer';
+import { CardStackWrapper } from '../../components/cards/CardStackWrapper';
+import { CardTitleCard } from '../../components/cards/CardTitleCard';
 import { CollapsibleSection } from '../../components/common/CollapsibleSection';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
@@ -24,6 +27,7 @@ import type {
   AppPresentationConfig,
   CardAppearanceConfig,
   CardBackPattern,
+  CharacterCard,
   FeatureToggles,
   FoilStyle,
   FrameTreatment,
@@ -276,6 +280,7 @@ export const WorldSettingsView: React.FC = () => {
   const [expandedTraitId, setExpandedTraitId] = useState<string | null>(null);
   const [expandedClassId, setExpandedClassId] = useState<string | null>(null);
   const [expandedRaceId, setExpandedRaceId] = useState<string | null>(null);
+  const [scalePreviewMode, setScalePreviewMode] = useState<'all' | 'collection' | 'binder' | 'studio' | 'inspector'>('all');
 
   if (!activeWorld) return null;
   const { settings } = activeWorld;
@@ -596,12 +601,265 @@ export const WorldSettingsView: React.FC = () => {
             }));
 
           const uBack = cardApp.universalCardBack;
+          const activeCardScale = clampCardScale(cardApp.cardScale);
+          const scalePct = Math.round(activeCardScale * 100);
+          const previewCard: CharacterCard = activeWorld.studio.cards[0] ?? {
+            id: 'preview_card_sample',
+            name: 'Astral Vanguard Captain',
+            subtitle: 'Sample Preview Card',
+            lore: 'Displays how cards scale across binders, collection grids, pack openings, arena boards, and editors.',
+            rarityId: settings.rarities[Math.min(2, settings.rarities.length - 1)]?.id ?? settings.rarities[0]?.id ?? 'rar_rare',
+            elementId: settings.elements[0]?.id,
+            classId: settings.classes[0]?.id,
+            raceId: settings.races[0]?.id,
+            setId: settings.sets[0]?.id,
+            traitIds: [],
+            stats: Object.fromEntries(settings.stats.map((st) => [st.id, st.defaultValue])),
+            playCosts: { [activeWorld.tcg.rulesets[0]?.resources[0]?.id ?? 'res_mana']: 3 },
+            variationArtOverrides: {},
+            evolutionStage: 1,
+            abilities: [
+              {
+                id: 'ab_preview',
+                name: 'Radiant Strike',
+                description: 'Deal 4 damage to a target enemy.',
+                trigger: 'on_play',
+                resourceCosts: {},
+                cooldownTurns: 0,
+                condition: { kind: 'always', value: '' },
+                effects: [],
+              },
+            ],
+            tags: [],
+            createdAt: 0,
+          };
+          const previewRar = settings.rarities.find((r) => r.id === previewCard.rarityId);
+          const previewRarColor = previewRar?.color ?? '#38bdf8';
 
           return (
             <CollapsibleSection
-              title="Card Appearance & Custom Card Back"
-              subtitle="Style bottom stat tiles, toggle/customize card type header icons, and design your card back."
+              title="Card Appearance, Scaling & Custom Card Back"
+              subtitle="Adjust global card scale with live context previews, style bottom stat tiles, customize type icons, and design your card back."
             >
+
+              {/* Global Card Display Scale & Circumstance Previews */}
+              <div className="space-y-4 pb-4 border-b border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                      Global Card Display Scale ({scalePct}%)
+                      <InfoTooltip text="Scales card dimensions across Collection, Binders, Deck Builder, Pack Opener, Set Tracker, Auction House, Battle Arena, and Studio." />
+                    </label>
+                    <p className="text-[11px] text-slate-400">
+                      Drag the slider to resize cards app-wide and inspect live previews for each display context below.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: 'Compact 80%', val: 0.8 },
+                      { label: 'Default 100%', val: 1.0 },
+                      { label: 'Large 115%', val: 1.15 },
+                      { label: 'XL 130%', val: 1.3 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() => patchCardApp({ cardScale: preset.val })}
+                        className={`px-2 py-1 rounded-md border text-[10px] font-bold transition ${
+                          Math.abs(activeCardScale - preset.val) < 0.01
+                            ? 'bg-amber-500 text-slate-950 border-amber-400'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    {activeCardScale !== 1 && (
+                      <button
+                        type="button"
+                        onClick={() => patchCardApp({ cardScale: 1 })}
+                        className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-semibold text-slate-200 inline-flex items-center gap-1"
+                        title="Reset card scale to 100%"
+                      >
+                        <RotateCcw size={10} /> Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3.5 space-y-2">
+                  <div className="flex items-center gap-3">
+                    <span className="text-[11px] font-semibold text-slate-400 w-10">70%</span>
+                    <input
+                      type="range"
+                      data-card-scale-slider="true"
+                      aria-label="Global Card Display Scale"
+                      min={0.7}
+                      max={1.4}
+                      step={0.05}
+                      value={activeCardScale}
+                      onChange={(e) => patchCardApp({ cardScale: clampCardScale(Number(e.target.value)) })}
+                      className="flex-1 accent-amber-500 cursor-pointer"
+                    />
+                    <span className="text-[11px] font-semibold text-slate-400 w-10 text-right">140%</span>
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-xs font-black text-amber-200 min-w-[56px] text-center">
+                      {scalePct}%
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-3 text-[10px] text-slate-400">
+                    <span>
+                      Collection / Deck / Arena (sm):{' '}
+                      <strong className="text-slate-200">
+                        {Math.round(CARD_BASE_DIMENSIONS.sm.widthPx * activeCardScale)}×
+                        {Math.round(CARD_BASE_DIMENSIONS.sm.minHeightPx * activeCardScale)}px
+                      </strong>
+                    </span>
+                    <span>
+                      Studio / Pack Reveal (md):{' '}
+                      <strong className="text-slate-200">
+                        {Math.round(CARD_BASE_DIMENSIONS.md.widthPx * activeCardScale)}×
+                        {Math.round(CARD_BASE_DIMENSIONS.md.minHeightPx * activeCardScale)}px
+                      </strong>
+                    </span>
+                    <span>
+                      Inspector / Editor (lg):{' '}
+                      <strong className="text-slate-200">
+                        {Math.round(CARD_BASE_DIMENSIONS.lg.widthPx * activeCardScale)}×
+                        {Math.round(CARD_BASE_DIMENSIONS.lg.minHeightPx * activeCardScale)}px
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Circumstance Preview Tabs */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Live Circumstance Previews
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          { id: 'all', label: 'All Side-by-Side' },
+                          { id: 'collection', label: 'Collection / Deck / Arena' },
+                          { id: 'binder', label: 'Binder Pocket' },
+                          { id: 'studio', label: 'Pack Reveal / Studio' },
+                          { id: 'inspector', label: 'Inspector / Editor' },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setScalePreviewMode(tab.id)}
+                          className={`px-2.5 py-1 rounded-md border text-[10px] font-semibold transition ${
+                            scalePreviewMode === tab.id
+                              ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div
+                    data-card-scale-previews="true"
+                    className="rounded-xl bg-[#0b101b] border border-slate-800 p-4 overflow-x-auto"
+                  >
+                    <div className="flex items-start gap-6 min-w-max">
+                      {(scalePreviewMode === 'all' || scalePreviewMode === 'collection') && (
+                        <div className="flex flex-col items-center gap-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                            Collection / Deck / Arena (sm)
+                          </div>
+                          <div className="flex flex-col items-center gap-1.5">
+                            <CardStackWrapper count={3} accentColor={previewRarColor}>
+                              <CardRenderer
+                                world={activeWorld}
+                                kind="character"
+                                entity={previewCard}
+                                quantityBadge={3}
+                                size="sm"
+                                disable3D
+                                showTitleCard={false}
+                              />
+                            </CardStackWrapper>
+                            <CardTitleCard
+                              name={previewCard.name}
+                              color={previewRarColor}
+                              rarityName={previewRar?.name}
+                              size="sm"
+                              scale={activeCardScale}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {(scalePreviewMode === 'all' || scalePreviewMode === 'binder') && (
+                        <div className="flex flex-col items-center gap-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-purple-300">
+                            Binder 3×3 Pocket (fill)
+                          </div>
+                          <div className="w-52 rounded-xl bg-slate-900/60 border border-slate-700/80 p-2 flex flex-col items-center gap-1.5">
+                            <div
+                              className="w-full rounded-xl bg-slate-950/90 border border-slate-700/80 p-2 flex items-stretch justify-center"
+                              style={{ minHeight: `${Math.round(275 * activeCardScale)}px` }}
+                            >
+                              <CardRenderer
+                                world={activeWorld}
+                                kind="character"
+                                entity={previewCard}
+                                quantityBadge={2}
+                                size="fill"
+                                disable3D
+                                showTitleCard={false}
+                              />
+                            </div>
+                            <CardTitleCard
+                              name={previewCard.name}
+                              color={previewRarColor}
+                              rarityName={previewRar?.name}
+                              size="fill"
+                              scale={activeCardScale}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {(scalePreviewMode === 'all' || scalePreviewMode === 'studio') && (
+                        <div className="flex flex-col items-center gap-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                            Pack Reveal / Studio Gallery (md)
+                          </div>
+                          <CardRenderer
+                            world={activeWorld}
+                            kind="character"
+                            entity={previewCard}
+                            size="md"
+                            disable3D
+                          />
+                        </div>
+                      )}
+
+                      {(scalePreviewMode === 'all' || scalePreviewMode === 'inspector') && (
+                        <div className="flex flex-col items-center gap-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                            Inspector / Card Editor (lg)
+                          </div>
+                          <CardRenderer
+                            world={activeWorld}
+                            kind="character"
+                            entity={previewCard}
+                            size="lg"
+                            disable3D
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               {/* Bottom Stat Style */}
               <div className="space-y-2">

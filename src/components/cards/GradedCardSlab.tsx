@@ -133,6 +133,7 @@ export const GradedCardSlab: React.FC<GradedCardSlabProps> = ({
           promoStatBoosts={promoStatBoosts}
           promoLabel={promoLabel}
           size={size}
+          showTitleCard={false}
         />
       </div>
 

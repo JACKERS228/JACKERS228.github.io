@@ -112,6 +112,8 @@ export const BoxSetDesignerView: React.FC = () => {
                     promoLabel={box.featuredPromo.badgeLabel}
                     size="sm"
                     disable3D
+                    showTitleCard={false}
+                    ignoreGlobalScale
                   />
                 </div>
               </div>

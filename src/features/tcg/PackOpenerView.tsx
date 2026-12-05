@@ -319,6 +319,8 @@ export const PackOpenerView: React.FC = () => {
                           promoLabel={promo.badgeLabel}
                           size="sm"
                           disable3D
+                          showTitleCard={false}
+                          ignoreGlobalScale
                         />
                       </div>
                     </div>

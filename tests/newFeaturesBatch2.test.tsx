@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
-import { CardRenderer } from '../src/components/cards/CardRenderer';
+import { CardRenderer, clampCardScale } from '../src/components/cards/CardRenderer';
 import { GradedCardSlab } from '../src/components/cards/GradedCardSlab';
 import { CollapsibleSection } from '../src/components/common/CollapsibleSection';
 import { createSampleUniverse } from '../src/data/sampleUniverse';
@@ -71,6 +71,14 @@ describe('New Features Batch 2 (Instants, Synergies, Blocking, Grading, Race Abi
 
     expect(container.textContent).toContain(testCard.name);
     expect(container.textContent).toContain('Ancient Bloodline');
+
+    // Verify rarity-colored title card below the card displays full card name
+    const expectedRarityColor =
+      world.settings.rarities.find((r) => r.id === testCard.rarityId)?.color ?? '#38bdf8';
+    const titleBox = container.querySelector('[data-card-title-box="true"]');
+    expect(titleBox).not.toBeNull();
+    expect(titleBox?.textContent).toBe(testCard.name);
+    expect(titleBox?.getAttribute('data-rarity-color')).toBe(expectedRarityColor);
 
     const yearEl = container.querySelector('[data-set-year="1999"]');
     expect(yearEl).not.toBeNull();
@@ -540,5 +548,40 @@ describe('New Features Batch 2 (Instants, Synergies, Blocking, Grading, Race Abi
     const world = createSampleUniverse();
     const report = analyzeCardBalance(world);
     expect(report.cards.some((e) => e.cardKind === 'instant')).toBe(true);
+  });
+
+  it('applies global cardScale setting cleanly across card sizes and respects ignoreGlobalScale', () => {
+    expect(clampCardScale(undefined)).toBe(1);
+    expect(clampCardScale(0.2)).toBe(0.7);
+    expect(clampCardScale(2.5)).toBe(1.4);
+    expect(clampCardScale(1.25)).toBe(1.25);
+
+    const world = createSampleUniverse();
+    world.settings.cardAppearance!.cardScale = 1.25;
+    const card = world.studio.cards[0];
+
+    const { container, unmount } = renderToDom(
+      <CardRenderer world={world} kind="character" entity={card} size="sm" disable3D />
+    );
+    const scaledCard = container.querySelector('[data-card-scale="1.25"]') as HTMLElement | null;
+    expect(scaledCard).not.toBeNull();
+    expect(scaledCard?.style.width).toBe(`${Math.round(176 * 1.25)}px`);
+    expect(scaledCard?.style.minHeight).toBe(`${Math.round(250 * 1.25)}px`);
+    unmount();
+
+    const { container: c2, unmount: unmount2 } = renderToDom(
+      <CardRenderer
+        world={world}
+        kind="character"
+        entity={card}
+        size="sm"
+        disable3D
+        ignoreGlobalScale
+      />
+    );
+    const unscaledCard = c2.querySelector('[data-card-scale="1"]') as HTMLElement | null;
+    expect(unscaledCard).not.toBeNull();
+    expect(unscaledCard?.style.width).toBe('');
+    unmount2();
   });
 });

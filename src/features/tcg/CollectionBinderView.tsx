@@ -15,8 +15,9 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { CardRenderer } from '../../components/cards/CardRenderer';
+import { CardRenderer, clampCardScale } from '../../components/cards/CardRenderer';
 import { CardStackWrapper } from '../../components/cards/CardStackWrapper';
+import { CardTitleCard } from '../../components/cards/CardTitleCard';
 import { GradedCardSlab } from '../../components/cards/GradedCardSlab';
 import { CurrencyIcon } from '../../components/common/CurrencyBadge';
 import { InfoTooltip } from '../../components/common/InfoTooltip';
@@ -64,6 +65,8 @@ export const CollectionBinderView: React.FC = () => {
 
   if (!activeWorld) return null;
   const { tcg, studio, settings } = activeWorld;
+  const cardScale = clampCardScale(settings.cardAppearance?.cardScale);
+  const scaledPocketMinH = Math.round(275 * cardScale);
 
   const resolveEntity = (kind: CardKind, entityId: string) => {
     if (kind === 'character') return studio.cards.find((c) => c.id === entityId);
@@ -148,8 +151,11 @@ export const CollectionBinderView: React.FC = () => {
                 const rarColor =
                   settings.rarities.find((r) => r.id === entity.rarityId)?.color ?? '#38bdf8';
                 return (
-                  <div key={slotIdx} className="relative group flex flex-col items-center p-1.5">
-                    <div className="w-full min-h-[275px] rounded-xl bg-slate-950/90 border border-slate-700/80 p-2 flex items-stretch justify-center relative">
+                  <div key={slotIdx} className="relative group flex flex-col items-center gap-1.5 p-1.5">
+                    <div
+                      className="w-full rounded-xl bg-slate-950/90 border border-slate-700/80 p-2 flex items-stretch justify-center relative"
+                      style={{ minHeight: `${scaledPocketMinH}px` }}
+                    >
                       {entry.grade ? (
                         <GradedCardSlab
                           world={activeWorld}
@@ -178,6 +184,7 @@ export const CollectionBinderView: React.FC = () => {
                             promoLabel={entry.promoLabel}
                             quantityBadge={entry.quantity}
                             size="fill"
+                            showTitleCard={false}
                             onClick={() => {
                               setGradingFeedback(null);
                               setInspectedCard({ entry, slotIdx });
@@ -197,6 +204,15 @@ export const CollectionBinderView: React.FC = () => {
                         <X size={12} />
                       </button>
                     </div>
+                    {!entry.grade && (
+                      <CardTitleCard
+                        name={entity.name}
+                        color={rarColor}
+                        rarityName={settings.rarities.find((r) => r.id === entity.rarityId)?.name}
+                        size="fill"
+                        scale={cardScale}
+                      />
+                    )}
                   </div>
                 );
               }
@@ -206,7 +222,8 @@ export const CollectionBinderView: React.FC = () => {
                   key={slotIdx}
                   type="button"
                   onClick={() => setPickingSlotIndex(slotIdx)}
-                  className="w-full min-h-[275px] rounded-xl border-2 border-dashed border-slate-800 hover:border-sky-400 bg-slate-950/50 hover:bg-slate-900/80 flex flex-col items-center justify-center gap-1 text-slate-600 hover:text-sky-300 transition"
+                  className="w-full rounded-xl border-2 border-dashed border-slate-800 hover:border-sky-400 bg-slate-950/50 hover:bg-slate-900/80 flex flex-col items-center justify-center gap-1 text-slate-600 hover:text-sky-300 transition"
+                  style={{ minHeight: `${scaledPocketMinH}px` }}
                 >
                   <Plus size={18} />
                   <span className="text-[10px] font-semibold">Slot Card</span>
@@ -584,12 +601,22 @@ export const CollectionBinderView: React.FC = () => {
                         promoLabel={entry.promoLabel}
                         quantityBadge={entry.quantity}
                         size="sm"
+                        showTitleCard={false}
                         onClick={() => {
                           setGradingFeedback(null);
                           setInspectedCard({ entry });
                         }}
                       />
                     </CardStackWrapper>
+                  )}
+                  {!entry.grade && (
+                    <CardTitleCard
+                      name={entity.name}
+                      color={rarColor}
+                      rarityName={settings.rarities.find((r) => r.id === entity.rarityId)?.name}
+                      size="sm"
+                      scale={cardScale}
+                    />
                   )}
                   {settings.featureToggles.sandboxFreeMode ? (
                     <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
