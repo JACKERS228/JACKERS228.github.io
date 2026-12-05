@@ -43,7 +43,7 @@ function renderToDom(element: React.ReactElement): { container: HTMLDivElement; 
 }
 
 describe('New Features Batch 2 (Instants, Synergies, Blocking, Grading, Race Abilities, Years, UI Fixes)', () => {
-  it('renders long card titles without truncation, displays Race Abilities, and shows Set Year', () => {
+  it('displays Race Abilities and Set Year on cards', () => {
     const world = createSampleUniverse();
     const targetRace = world.settings.races[0];
     const raceAbility: AbilityDef = {
@@ -59,22 +59,17 @@ describe('New Features Batch 2 (Instants, Synergies, Blocking, Grading, Race Abi
     targetRace.abilities = [raceAbility];
     world.settings.sets[0].year = 1999;
 
-    const longTitleCard = {
+    const testCard = {
       ...world.studio.cards[0],
-      name: 'Archmage Aurelius of the Seventh Obsidian Citadel',
       raceId: targetRace.id,
       setId: world.settings.sets[0].id,
     };
 
     const { container, unmount } = renderToDom(
-      <CardRenderer world={world} kind="character" entity={longTitleCard} size="md" disable3D />
+      <CardRenderer world={world} kind="character" entity={testCard} size="md" disable3D />
     );
 
-    const titleEl = container.querySelector('[data-card-title="true"]');
-    expect(titleEl).not.toBeNull();
-    expect(titleEl?.textContent).toBe(longTitleCard.name);
-    expect(titleEl?.className).not.toContain('truncate');
-
+    expect(container.textContent).toContain(testCard.name);
     expect(container.textContent).toContain('Ancient Bloodline');
 
     const yearEl = container.querySelector('[data-set-year="1999"]');
@@ -82,10 +77,10 @@ describe('New Features Batch 2 (Instants, Synergies, Blocking, Grading, Race Abi
     expect(yearEl?.textContent).toContain('1999');
 
     // Also verify Race Abilities flow into Ecosystem Combat
-    world.studio.cards[0] = longTitleCard;
+    world.studio.cards[0] = testCard;
     const ecoChar = {
       ...world.ecosystem.characters[0],
-      cardId: longTitleCard.id,
+      cardId: testCard.id,
     };
     const ecoAbilities = collectEcosystemUnitAbilities(ecoChar, world);
     expect(ecoAbilities.some((a) => a.id === 'ab_race_heritage')).toBe(true);

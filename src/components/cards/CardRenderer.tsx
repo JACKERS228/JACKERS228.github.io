@@ -78,26 +78,6 @@ const DEFAULT_KIND_LUCIDE: Record<CardRendererProps['kind'], string> = {
   boss: 'Skull',
 };
 
-function getScaledTitleClass(name: string, size: CardSize): string {
-  const len = name.trim().length;
-  if (size === 'lg') {
-    if (len <= 14) return 'text-sm';
-    if (len <= 24) return 'text-xs';
-    if (len <= 34) return 'text-[11px]';
-    return 'text-[10px]';
-  }
-  if (size === 'sm') {
-    if (len <= 12) return 'text-[11px]';
-    if (len <= 20) return 'text-[10px]';
-    if (len <= 30) return 'text-[9px]';
-    return 'text-[8.5px]';
-  }
-  if (len <= 14) return 'text-xs';
-  if (len <= 22) return 'text-[11px]';
-  if (len <= 32) return 'text-[10px]';
-  return 'text-[9px]';
-}
-
 export const CardRenderer: React.FC<CardRendererProps> = ({
   world,
   kind,
@@ -498,9 +478,9 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
           }`}
         >
         <div className="min-w-0 flex-1">
-          <div className="flex items-start gap-1">
+          <div className="flex items-center gap-1">
             {showTypeIcon && (
-              <span data-card-type-icon="true" className="shrink-0 inline-flex items-center mt-0.5">
+              <span data-card-type-icon="true" className="shrink-0 inline-flex items-center">
                 <IconDisplay
                   icon={effectiveTypeIcon}
                   fallbackLucide={DEFAULT_KIND_LUCIDE[kind]}
@@ -509,18 +489,10 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
                 />
               </span>
             )}
-            <span
-              data-card-title="true"
-              className={`font-bold text-slate-100 leading-tight break-words whitespace-normal ${getScaledTitleClass(
-                entity.name,
-                size
-              )}`}
-            >
-              {entity.name}
-            </span>
+            <span className="font-bold text-slate-100 truncate leading-tight">{entity.name}</span>
           </div>
           {(kind === 'character' || kind === 'boss') && (entity as CharacterCard | WorldBossDef).subtitle && (
-            <div className="text-[10px] text-slate-400 leading-tight break-words">
+            <div className="text-[10px] text-slate-400 truncate">
               {(entity as CharacterCard | WorldBossDef).subtitle}
             </div>
           )}
